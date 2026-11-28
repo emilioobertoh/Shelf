@@ -183,6 +183,9 @@ interface ReadingListDao {
     @Query("SELECT * FROM reading_list ORDER BY addedAt DESC")
     fun observe(): Flow<List<ReadingListEntity>>
 
+    @Query("SELECT * FROM reading_list ORDER BY addedAt DESC")
+    suspend fun all(): List<ReadingListEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entry: ReadingListEntity): Long
 

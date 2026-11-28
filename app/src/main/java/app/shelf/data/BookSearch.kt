@@ -11,6 +11,10 @@ import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,6 +37,9 @@ data class BookResult(
     val coverUrl: String?,
 )
 
+/** Thrown by a paced search when the service keeps refusing or can't be reached. */
+class ServiceUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 /** Extra details fetched when a book is added. */
 data class BookDetails(val description: String?, val coverUrl: String?)
 
@@ -40,8 +47,14 @@ data class BookDetails(val description: String?, val coverUrl: String?)
  * Looks up books by title, author or ISBN. Open Library first (free, no key); Google Books only
  * when a key is set in local.properties as GOOGLE_BOOKS_KEY, because Google no longer answers
  * requests without one. Only the search text leaves the phone.
+ *
+ * A [paced] instance is for bulk work like imports: it sends at most one request per
+ * [PACE_MS] to each service, and backs off and retries when a service answers 429 or 5xx,
+ * so a long list never trips their rate limits. The interactive search stays unpaced.
  */
-class BookSearch(context: Context) {
+class BookSearch(context: Context, private val paced: Boolean = false) {
+    private val paceLock = Mutex()
+    private val lastRequest = mutableMapOf<String, Long>()
     private val coversDir = File(context.filesDir, "list-covers").apply { mkdirs() }
     private val googleKey = BuildConfig.GOOGLE_BOOKS_KEY.takeIf { it.isNotBlank() }
 
@@ -100,19 +113,87 @@ class BookSearch(context: Context) {
     suspend fun downloadCover(url: String, key: String): String? = withContext(Dispatchers.IO) {
         runCatching {
             val out = File(coversDir, "${key.hashCode().toUInt()}.jpg")
-            val conn = open(url)
-            try {
-                if (conn.responseCode != 200) return@runCatching null
-                conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
-            } finally {
-                conn.disconnect()
-            }
+            request(url) { conn -> conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } } }
             // Open Library answers missing covers with a 1×1 GIF; treat tiny files as none.
             if (out.length() < 1000) {
                 out.delete()
                 null
             } else out.absolutePath
         }.onFailure { Log.w(TAG, "Cover download failed", it) }.getOrNull()
+    }
+
+    /** A reading list row for [result], with its description and a downloaded cover. */
+    suspend fun entityFor(result: BookResult, addedAt: Long): ReadingListEntity {
+        val details = details(result)
+        val coverPath = details.coverUrl?.let { downloadCover(it, result.key) }
+            ?: result.thumbnailUrl?.let { downloadCover(it, result.key) }
+        return ReadingListEntity(
+            key = result.key,
+            title = result.title,
+            authors = result.authors.joinToString(", ").ifBlank { null },
+            year = result.year,
+            pages = result.pages,
+            isbn = result.isbn,
+            description = details.description,
+            coverPath = coverPath,
+            addedAt = addedAt,
+        )
+    }
+
+    /**
+     * The book a list line names, or null when neither source has one whose title and author
+     * agree with it. Never guesses: a near miss is reported as not found.
+     * Throws only when the services can't be reached.
+     */
+    suspend fun match(title: String, author: String?, isbn: String?): BookResult? = withContext(Dispatchers.IO) {
+        if (isbn != null) {
+            val found = runCatching { openLibraryIsbn(isbn) }
+            found.exceptionOrNull()?.let { if (it is ServiceUnavailable) throw it }
+            val byIsbn = found.getOrNull().orEmpty().ifEmpty {
+                if (googleKey != null) google("isbn:$isbn", limit = 5).map { it.first } else emptyList()
+            }
+            byIsbn.firstOrNull()?.let { return@withContext it }
+            if (title.isBlank()) return@withContext null
+        }
+        fun pick(results: List<BookResult>) = results.firstOrNull {
+            Titles.sameTitle(it.title, title) && Titles.sameAuthor(author, it.authors.joinToString(" "))
+        }
+        val query = listOfNotNull(title, author).joinToString(" ")
+        val open = openLibraryByLanguage(query)
+        pick(open)?.let { return@withContext it }
+        if (googleKey != null) {
+            val q = "intitle:$title" + (author?.let { " inauthor:$it" } ?: "")
+            pick(google(q, limit = 10).map { it.first })?.let { return@withContext it }
+        }
+        null
+    }
+
+    /** A cover URL for a saved key, for backups that carry the key but not the image. */
+    suspend fun coverFor(key: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            when {
+                key.startsWith("ol:") -> {
+                    val path = key.removePrefix("ol:")
+                    val record = path.substringAfter("#", "").ifBlank { path.substringBefore("#") }
+                    var json = getJson("https://openlibrary.org$record.json")
+                    // Merged records point to the one that replaced them.
+                    if (json.optJSONObject("type")?.optString("key") == "/type/redirect") {
+                        json = getJson("https://openlibrary.org${json.getString("location")}.json")
+                    }
+                    val id = json.optJSONArray("covers")?.let { covers ->
+                        (0 until covers.length()).map { covers.optLong(it) }.firstOrNull { it > 0 }
+                    }
+                    id?.let { "https://covers.openlibrary.org/b/id/$it-L.jpg" }
+                }
+                key.startsWith("gb:") && googleKey != null -> {
+                    val info = getJson("https://www.googleapis.com/books/v1/volumes/${key.removePrefix("gb:")}?key=$googleKey")
+                        .optJSONObject("volumeInfo")
+                    info?.optJSONObject("imageLinks")?.optString("thumbnail")?.takeIf { it.isNotBlank() }
+                        ?.replace("http://", "https://")?.replace("zoom=1", "zoom=2")
+                }
+                else -> null
+            }
+        }.onFailure { Log.w(TAG, "Cover lookup failed", it) }.getOrNull()
     }
 
     /** Fails only if every request failed, so one slow language doesn't hide the other. */
@@ -218,13 +299,56 @@ class BookSearch(context: Context) {
         }
     }
 
-    private fun getJson(url: String): JSONObject {
-        val conn = open(url)
-        try {
-            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
-            return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        } finally {
-            conn.disconnect()
+    private fun getJson(url: String): JSONObject = request(url) { conn ->
+        JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+    }
+
+    /**
+     * One GET that must answer 200. Paced instances wait their turn per service, and retry
+     * after 429/5xx or a dropped connection (honouring Retry-After), giving up after [RETRIES].
+     */
+    private fun <T> request(url: String, read: (HttpURLConnection) -> T): T {
+        if (!paced) {
+            val conn = open(url)
+            try {
+                if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+                return read(conn)
+            } finally {
+                conn.disconnect()
+            }
+        }
+        var wait = 5_000L
+        var lastError: Throwable? = null
+        repeat(RETRIES + 1) { attempt ->
+            waitTurn(URL(url).host)
+            val conn = open(url)
+            try {
+                val code = conn.responseCode
+                if (code == 200) return read(conn)
+                if (code != 429 && code < 500) throw IOException("HTTP $code")
+                val retryAfter = conn.getHeaderField("Retry-After")?.toLongOrNull()?.times(1000)
+                lastError = IOException("HTTP $code")
+                Log.w(TAG, "HTTP $code from ${URL(url).host}, attempt ${attempt + 1}")
+                if (attempt < RETRIES) Thread.sleep((retryAfter ?: wait).coerceAtMost(120_000))
+            } catch (e: IOException) {
+                if (e.message?.startsWith("HTTP 4") == true) throw e
+                lastError = e
+                if (attempt < RETRIES) Thread.sleep(wait)
+            } finally {
+                conn.disconnect()
+            }
+            wait *= 3
+        }
+        throw ServiceUnavailable("Couldn't reach ${URL(url).host}", lastError)
+    }
+
+    /** Blocks until this service's last request was at least [PACE_MS] ago. */
+    private fun waitTurn(host: String) = runBlocking {
+        val service = if (host.endsWith("openlibrary.org")) "openlibrary" else host
+        paceLock.withLock {
+            val since = System.currentTimeMillis() - (lastRequest[service] ?: 0)
+            if (since < PACE_MS) delay(PACE_MS - since)
+            lastRequest[service] = System.currentTimeMillis()
         }
     }
 
@@ -236,6 +360,10 @@ class BookSearch(context: Context) {
     }
 
     companion object {
+        /** Open Library asks for no more than about one request a second from a client. */
+        private const val PACE_MS = 1_100L
+        private const val RETRIES = 3
+
         private const val SEARCH_FIELDS =
             "key,title,author_name,author_alternative_name,first_publish_year,cover_i,number_of_pages_median," +
                 "editions,editions.key,editions.title,editions.cover_i"

@@ -1,8 +1,13 @@
 package app.shelf.ui
 
+import android.Manifest
+import android.content.Intent
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -81,9 +88,12 @@ import app.shelf.data.BookEntity
 import app.shelf.data.BookResult
 import app.shelf.data.ListSort
 import app.shelf.data.ReadingListEntity
+import app.shelf.reminder.ReadingReminder
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Want to Read: search Open Library by title, author or ISBN and keep a list of books to get. */
@@ -100,8 +110,22 @@ fun ReadingListScreen(
     val adding by viewModel.adding.collectAsState()
     val message by viewModel.message.collectAsState()
     val sort by viewModel.sort.collectAsState()
+    val importProgress by viewModel.importProgress.collectAsState()
+    val report by viewModel.report.collectAsState()
+    val pendingImport by viewModel.pendingImport.collectAsState()
     var selected by remember { mutableStateOf<ListEntry?>(null) }
     val focus = LocalFocusManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val pickImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::readImport)
+    }
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(viewModel::exportBackup)
+    }
+    // Asked when an import starts, so the "finished" notification can be shown.
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -121,13 +145,28 @@ fun ReadingListScreen(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 12.dp),
+                Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Library")
                 }
-                Text("Want to Read", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("Want to Read", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                ListMenu(
+                    importing = importProgress != null,
+                    hasBooks = entries.isNotEmpty(),
+                    onImport = { pickImport.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+                    onShareText = {
+                        scope.launch {
+                            val text = viewModel.exportText()
+                            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(Intent.EXTRA_SUBJECT, "Want to Read")
+                                .putExtra(Intent.EXTRA_TEXT, text)
+                            context.startActivity(Intent.createChooser(send, "Share reading list"))
+                        }
+                    },
+                    onSaveBackup = { saveBackup.launch("Shelf reading list ${LocalDate.now()}.json") },
+                )
             }
             TextField(
                 value = search.query,
@@ -159,6 +198,10 @@ fun ReadingListScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
             )
 
+            if (search.query.isEmpty()) {
+                importProgress?.let { ImportProgressCard(it, onCancel = viewModel::cancelImport) }
+                report?.takeIf { importProgress == null }?.let { ImportReportCard(it, onDismiss = viewModel::dismissReport) }
+            }
             if (search.query.isNotEmpty()) {
                 SearchResults(search, saved, adding, onAdd = viewModel::add)
             } else {
@@ -171,6 +214,20 @@ fun ReadingListScreen(
                 )
             }
         }
+    }
+
+    pendingImport?.let { list ->
+        ImportChoiceDialog(
+            list,
+            currentCount = entries.size,
+            onChoose = { mode ->
+                if (Build.VERSION.SDK_INT >= 33 && !ReadingReminder.canNotify(context)) {
+                    askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                viewModel.startImport(mode)
+            },
+            onCancel = viewModel::cancelPendingImport,
+        )
     }
 
     selected?.let { entry ->

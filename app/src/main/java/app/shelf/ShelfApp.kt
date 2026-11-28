@@ -5,16 +5,17 @@ import android.content.Context
 import android.webkit.WebView
 import app.shelf.data.BookSearch
 import app.shelf.data.LibraryScanner
-import app.shelf.data.ReadiumServices
 import app.shelf.data.ReaderSettings
+import app.shelf.data.ReadiumServices
 import app.shelf.data.SettingsStore
 import app.shelf.data.ShelfDatabase
+import app.shelf.importer.ListImport
+import app.shelf.reminder.ReadingReminder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import app.shelf.reminder.ReadingReminder
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 
@@ -56,6 +57,7 @@ class ShelfApp : Application() {
         bookSearch = BookSearch(this)
 
         ReadingReminder.createChannel(this)
+        ListImport.createChannels(this)
         appScope.launch { ReadingReminder.schedule(this@ShelfApp, settings.reminder.first()) }
     }
 }

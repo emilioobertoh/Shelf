@@ -1,16 +1,26 @@
 package app.shelf.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import app.shelf.data.Alphabetical
 import app.shelf.data.BookEntity
-import app.shelf.data.ListSort
 import app.shelf.data.BookResult
+import app.shelf.data.ListSort
+import app.shelf.data.ListTransfer
+import app.shelf.data.ParsedList
 import app.shelf.data.ReadingListEntity
+import app.shelf.data.Titles.normalizeTitle
+import app.shelf.data.Titles.sameAuthor
+import app.shelf.importer.ImportMode
+import app.shelf.importer.ImportReport
+import app.shelf.importer.ListImport
 import app.shelf.shelf
 import java.io.File
-import java.text.Normalizer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,9 +32,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /** A reading list entry, with the library book it matches once you have the EPUB. */
 data class ListEntry(val entity: ReadingListEntity, val inLibrary: BookEntity?)
+
+/** A running import, for the progress bar. [waiting] while it's paused for the connection. */
+data class ImportProgress(val done: Int, val total: Int, val current: String?, val waiting: Boolean)
 
 data class SearchState(
     val query: String = "",
@@ -77,6 +92,93 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
 
     private var searchJob: Job? = null
 
+    // ---- Import and export ----
+
+    /** A list read from a file or shared text, waiting for Merge or Replace. */
+    private val _pendingImport = MutableStateFlow<ParsedList?>(null)
+    val pendingImport = _pendingImport.asStateFlow()
+
+    private val _report = MutableStateFlow<ImportReport?>(ListImport.report(app))
+    val report: StateFlow<ImportReport?> = _report.asStateFlow()
+
+    val importProgress: StateFlow<ImportProgress?> =
+        WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(ListImport.WORK_NAME)
+            .map { infos ->
+                val info = infos.firstOrNull() ?: return@map null
+                when (info.state) {
+                    WorkInfo.State.RUNNING -> {
+                        val total = info.progress.getInt(ListImport.KEY_TOTAL, 0)
+                        if (total == 0) savedProgress(waiting = false)
+                        else ImportProgress(
+                            info.progress.getInt(ListImport.KEY_DONE, 0), total,
+                            info.progress.getString(ListImport.KEY_CURRENT), waiting = false,
+                        )
+                    }
+                    WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> savedProgress(waiting = true)
+                    else -> {
+                        _report.value = ListImport.report(app)
+                        null
+                    }
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Progress from the saved job, for when the worker isn't running right now. */
+    private fun savedProgress(waiting: Boolean): ImportProgress? = runCatching {
+        val job = JSONObject(ListImport.jobFile(getApplication()).readText())
+        ImportProgress(job.getJSONArray("outcomes").length(), job.getJSONArray("items").length(), null, waiting)
+    }.getOrNull()
+
+    fun readImport(uri: Uri) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+                }.getOrNull()
+            }
+            if (text == null) _message.value = "Couldn't open that file." else readImportText(text)
+        }
+    }
+
+    fun readImportText(text: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.Default) { runCatching { ListTransfer.parse(text) } }
+                .onSuccess { _pendingImport.value = it }
+                .onFailure { _message.value = it.message ?: "Couldn't read that list." }
+        }
+    }
+
+    fun cancelPendingImport() { _pendingImport.value = null }
+
+    fun startImport(mode: ImportMode) {
+        val list = _pendingImport.value ?: return
+        _pendingImport.value = null
+        _report.value = null
+        viewModelScope.launch(Dispatchers.IO) { ListImport.start(getApplication(), list, mode) }
+    }
+
+    fun cancelImport() = ListImport.cancel(getApplication())
+
+    fun dismissReport() {
+        ListImport.dismissReport(getApplication())
+        _report.value = null
+    }
+
+    /** "Title — Author" lines, for the share sheet (a Keep note, a message…). */
+    suspend fun exportText(): String = withContext(Dispatchers.IO) { ListTransfer.exportText(dao.all()) }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = ListTransfer.exportJson(dao.all())
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.encodeToByteArray()) }
+                }.isSuccess
+            }
+            _message.value = if (ok) "Backup saved" else "Couldn't save the backup."
+        }
+    }
+
     /** Searches as you type, after a short pause. */
     fun setQuery(query: String) {
         _search.update { it.copy(query = query, error = null) }
@@ -117,22 +219,7 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
         _adding.update { it + result.key }
         viewModelScope.launch {
             try {
-                val details = shelf.bookSearch.details(result)
-                val coverPath = details.coverUrl?.let { shelf.bookSearch.downloadCover(it, result.key) }
-                    ?: result.thumbnailUrl?.let { shelf.bookSearch.downloadCover(it, result.key) }
-                dao.insert(
-                    ReadingListEntity(
-                        key = result.key,
-                        title = result.title,
-                        authors = result.authors.joinToString(", ").ifBlank { null },
-                        year = result.year,
-                        pages = result.pages,
-                        isbn = result.isbn,
-                        description = details.description,
-                        coverPath = coverPath,
-                        addedAt = System.currentTimeMillis(),
-                    )
-                )
+                dao.insert(shelf.bookSearch.entityFor(result, addedAt = System.currentTimeMillis()))
                 _message.value = "Added “${result.title}”"
             } finally {
                 _adding.update { it - result.key }
@@ -144,27 +231,6 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             dao.delete(entry.id)
             entry.coverPath?.let { File(it).delete() }
-        }
-    }
-
-    companion object {
-        /** "The Way of Kings: Book One…" → "way of kings", accents and punctuation dropped. */
-        fun normalizeTitle(title: String): String {
-            val main = title.substringBefore(":").substringBefore(" (")
-            return Normalizer.normalize(main, Normalizer.Form.NFD)
-                .replace(Regex("\\p{M}"), "")
-                .lowercase()
-                .replace(Regex("[^a-z0-9 ]"), " ")
-                .replace(Regex("^(the|a|an|el|la|los|las) "), "")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-        }
-
-        /** True when the two author strings share a surname, or either is missing. */
-        fun sameAuthor(a: String?, b: String?): Boolean {
-            if (a.isNullOrBlank() || b.isNullOrBlank()) return true
-            fun words(s: String) = normalizeTitle(s.replace(",", " ")).split(" ").filter { it.length > 2 }.toSet()
-            return words(a).intersect(words(b)).isNotEmpty()
         }
     }
 }
