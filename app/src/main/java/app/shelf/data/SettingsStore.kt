@@ -76,6 +76,7 @@ class SettingsStore(private val context: Context) {
         val reminderHour = intPreferencesKey("reminder_hour")
         val reminderMinute = intPreferencesKey("reminder_minute")
         val askedNotifications = booleanPreferencesKey("asked_notification_permission")
+        val senderName = stringPreferencesKey("recommend_sender_name")
     }
 
     val reader: Flow<ReaderSettings> = context.dataStore.data.map { p ->
@@ -137,6 +138,11 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setAskedNotifications() = context.dataStore.edit { it[Keys.askedNotifications] = true }
+
+    /** The name put on book recommendations ("Emilio recommends…"). Null until it's asked for; "" means none. */
+    val senderName: Flow<String?> = context.dataStore.data.map { it[Keys.senderName] }
+
+    suspend fun setSenderName(name: String) = context.dataStore.edit { it[Keys.senderName] = name.trim() }
 
     suspend fun saveReader(s: ReaderSettings) = context.dataStore.edit { p ->
         p[Keys.theme] = s.themeId

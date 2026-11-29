@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,12 +50,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -88,6 +89,7 @@ import app.shelf.data.BookEntity
 import app.shelf.data.BookResult
 import app.shelf.data.ListSort
 import app.shelf.data.ReadingListEntity
+import app.shelf.data.Recommendation
 import app.shelf.reminder.ReadingReminder
 import java.net.HttpURLConnection
 import java.net.URL
@@ -390,35 +392,30 @@ private fun EntryDetails(entry: ListEntry, onRead: () -> Unit, onRemove: () -> U
             }
         }
         e.description?.let {
-            var expanded by remember(e.id) { mutableStateOf(false) }
-            var overflows by remember(e.id) { mutableStateOf(false) }
             Spacer(Modifier.height(18.dp))
-            Column(Modifier.clickable(enabled = overflows || expanded) { expanded = !expanded }) {
-                Text(
-                    it,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                    maxLines = if (expanded) Int.MAX_VALUE else 7,
-                    overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow },
-                )
-                if (overflows || expanded) {
-                    Text(
-                        if (expanded) "Less" else "More",
-                        color = Accent,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
+            ExpandableDescription(it, resetKey = e.id)
         }
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (entry.inLibrary != null) {
                 Button(onClick = onRead, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White)) { Text("Read Now") }
             }
-            OutlinedButton(onClick = onRemove) { Text("Remove from Want to Read") }
+            RecommendButton(
+                book = {
+                    Recommendation(
+                        title = e.title,
+                        author = e.authors,
+                        key = e.key.takeIf { it.startsWith("ol:") || it.startsWith("gb:") },
+                        isbn = e.isbn,
+                        year = e.year,
+                        pages = e.pages,
+                    )
+                },
+                coverPath = e.coverPath,
+            )
+        }
+        TextButton(onClick = onRemove, modifier = Modifier.padding(top = 8.dp)) {
+            Text("Remove from Want to Read", color = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -451,7 +448,18 @@ fun WantToReadRow(entries: List<ListEntry>, onSeeAll: () -> Unit, onOpenBook: (B
             return
         }
         Spacer(Modifier.height(10.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        // A lazy row keeps the book that was first in view, so a book added in front would sit
+        // just off-screen to the left. Scroll back to it whenever a new book becomes the first.
+        val rowState = rememberLazyListState()
+        val firstId = entries.first().entity.id
+        var seenFirst by remember { mutableStateOf(firstId) }
+        LaunchedEffect(firstId) {
+            if (firstId != seenFirst) {
+                seenFirst = firstId
+                rowState.animateScrollToItem(0)
+            }
+        }
+        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(entries.take(12), key = { it.entity.id }) { entry ->
                 Column(
                     Modifier.width(92.dp).clickable {
@@ -471,6 +479,32 @@ fun WantToReadRow(entries: List<ListEntry>, onSeeAll: () -> Unit, onOpenBook: (B
     }
 }
 
+/** A long description cut to seven lines, with More / Less. [resetKey] resets it for another book. */
+@Composable
+internal fun ExpandableDescription(text: String, resetKey: Any) {
+    var expanded by remember(resetKey) { mutableStateOf(false) }
+    var overflows by remember(resetKey) { mutableStateOf(false) }
+    Column(Modifier.clickable(enabled = overflows || expanded) { expanded = !expanded }) {
+        Text(
+            text,
+            fontSize = 15.sp,
+            lineHeight = 22.sp,
+            maxLines = if (expanded) Int.MAX_VALUE else 7,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow },
+        )
+        if (overflows || expanded) {
+            Text(
+                if (expanded) "Less" else "More",
+                color = Accent,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun Hint(text: String) {
     Text(
@@ -481,7 +515,7 @@ private fun Hint(text: String) {
     )
 }
 
-private fun facts(year: Int?, pages: Int?): String? =
+internal fun facts(year: Int?, pages: Int?): String? =
     listOfNotNull(year?.toString(), pages?.let { "$it pages" }).joinToString(" · ").ifBlank { null }
 
 /** Search thumbnails already fetched, so scrolling back doesn't download them again. */
@@ -489,7 +523,7 @@ private val thumbnails = LruCache<String, ImageBitmap>(80)
 
 /** A cover from a saved file or a URL, with a plain generated cover while loading or if there is none. */
 @Composable
-private fun BookCover(path: String?, url: String?, title: String, modifier: Modifier) {
+internal fun BookCover(path: String?, url: String?, title: String, modifier: Modifier) {
     val bitmap by produceState(url?.let { thumbnails.get(it) }, path, url) {
         if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {

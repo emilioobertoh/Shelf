@@ -19,8 +19,8 @@ android {
         applicationId = "app.shelf"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
 
         // Optional Google Books key for the reading list search, kept out of git in local.properties.
         buildConfigField("String", "GOOGLE_BOOKS_KEY", "\"${local.getProperty("GOOGLE_BOOKS_KEY", "")}\"")
@@ -72,6 +72,7 @@ dependencies {
     implementation("org.readium.kotlin-toolkit:readium-navigator:$readium")
 
     implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.fragment:fragment-ktx:1.9.0")
     implementation("androidx.activity:activity-compose:1.13.0")

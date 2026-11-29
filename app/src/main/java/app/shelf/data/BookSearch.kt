@@ -89,7 +89,11 @@ class BookSearch(context: Context, private val paced: Boolean = false) {
         if (result.key.startsWith("ol:")) {
             description = runCatching {
                 val workKey = result.key.removePrefix("ol:").substringBefore("#")
-                val work = getJson("https://openlibrary.org$workKey.json")
+                var work = getJson("https://openlibrary.org$workKey.json")
+                // Merged works point to the one that replaced them (old keys in links and backups).
+                if (work.optJSONObject("type")?.optString("key") == "/type/redirect") {
+                    work = getJson("https://openlibrary.org${work.getString("location")}.json")
+                }
                 when (val d = work.opt("description")) {
                     is JSONObject -> d.optString("value")
                     is String -> d
@@ -417,6 +421,8 @@ private fun String.cleanDescription(): String =
         .replace(Regex("<[^>]+>"), "")
         .replace(Regex("\\n-{3,}[\\s\\S]*$"), "")
         .replace(Regex("\\[([^\\]]+)]\\[\\d+]"), "$1")
+        .replace(Regex("\\[([^\\]]+)]\\(\\s*https?://[^)\\s]*\\s*\\)"), "$1") // [text](https://…)
+        .replace(Regex("(?m)^[ \\t]*>[ \\t]?"), "") // > quoted lines
         .replace(Regex("\\*{1,2}([^*\\n]+)\\*{1,2}"), "$1")
         .replace(Regex("(?m)^\\s*\\[\\d+]:.*$"), "")
         .replace(Regex("\\n{3,}"), "\n\n")

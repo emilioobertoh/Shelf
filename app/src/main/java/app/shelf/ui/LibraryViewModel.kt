@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.shelf.OpenBook
 import app.shelf.data.BookEntity
+import app.shelf.data.BookResult
 import app.shelf.data.Goals
 import app.shelf.data.LibraryLayout
 import app.shelf.data.LibrarySort
@@ -31,8 +32,26 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.readium.r2.shared.publication.services.positions
 
+/** What Open Library knows about a library book, for its details sheet and recommendations. */
+data class OnlineDetails(val result: BookResult?, val description: String?)
+
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val shelf = app.shelf
+
+    /** Lookups already done this session, so reopening a book's details doesn't search again. */
+    private val lookups = mutableMapOf<Long, OnlineDetails>()
+
+    /**
+     * Finds a library book on Open Library (or Google Books) by its title and author, for the
+     * description, year and pages. Only the title and author leave the phone. Null when offline.
+     */
+    suspend fun onlineDetails(book: BookEntity): OnlineDetails? {
+        lookups[book.id]?.let { return it }
+        return runCatching {
+            val result = shelf.bookSearch.match(book.title, book.author, null)
+            OnlineDetails(result, result?.let { shelf.bookSearch.details(it).description })
+        }.getOrNull()?.also { lookups[book.id] = it }
+    }
 
     val sort: StateFlow<LibrarySort> =
         shelf.settings.librarySort.stateIn(viewModelScope, SharingStarted.Eagerly, LibrarySort.RECENT)
@@ -54,6 +73,20 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     val libraryFolder: StateFlow<String?> =
         shelf.settings.libraryTreeUri.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * True once the saved folder is known, so the launch screen can stay up until then
+     * instead of flashing "Choose Folder" before the library appears.
+     */
+    private val _ready = MutableStateFlow(false)
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            if (shelf.settings.libraryTreeUri.first() != null) libraryFolder.first { it != null }
+            _ready.value = true
+        }
+    }
 
     val goals: StateFlow<Goals> =
         shelf.settings.goals.stateIn(viewModelScope, SharingStarted.Eagerly, Goals())

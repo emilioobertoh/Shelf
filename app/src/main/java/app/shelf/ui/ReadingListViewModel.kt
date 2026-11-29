@@ -13,8 +13,10 @@ import app.shelf.data.ListSort
 import app.shelf.data.ListTransfer
 import app.shelf.data.ParsedList
 import app.shelf.data.ReadingListEntity
+import app.shelf.data.Recommendation
 import app.shelf.data.Titles.normalizeTitle
 import app.shelf.data.Titles.sameAuthor
+import app.shelf.data.Titles.sameTitle
 import app.shelf.importer.ImportMode
 import app.shelf.importer.ImportReport
 import app.shelf.importer.ListImport
@@ -37,6 +39,15 @@ import org.json.JSONObject
 
 /** A reading list entry, with the library book it matches once you have the EPUB. */
 data class ListEntry(val entity: ReadingListEntity, val inLibrary: BookEntity?)
+
+/** A recommendation link that was opened, while it's looked up and until it's added or dismissed. */
+data class IncomingRecommendation(
+    val rec: Recommendation,
+    val result: BookResult? = null,
+    val looking: Boolean = true,
+    /** Open Library couldn't be reached. */
+    val failed: Boolean = false,
+)
 
 /** A running import, for the progress bar. [waiting] while it's paused for the connection. */
 data class ImportProgress(val done: Int, val total: Int, val current: String?, val waiting: Boolean)
@@ -178,6 +189,71 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
             _message.value = if (ok) "Backup saved" else "Couldn't save the backup."
         }
     }
+
+    // ---- Recommendations ----
+
+    val libraryBooks: StateFlow<List<BookEntity>> =
+        shelf.db.books().observeLibrary().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _incoming = MutableStateFlow<IncomingRecommendation?>(null)
+    val incoming = _incoming.asStateFlow()
+
+    /** A recommendation link was opened: show it and look the book up. */
+    fun openRecommendation(rec: Recommendation) {
+        val incoming = IncomingRecommendation(rec)
+        _incoming.value = incoming
+        viewModelScope.launch {
+            val search = shelf.bookSearch
+            val found = runCatching {
+                if (rec.key != null) {
+                    // The sender's Shelf already identified it; only the cover is needed.
+                    BookResult(rec.key, rec.title, listOfNotNull(rec.author), rec.year, rec.pages, rec.isbn, null, search.coverFor(rec.key))
+                } else {
+                    search.match(rec.title, rec.author, rec.isbn)
+                }
+            }
+            _incoming.update {
+                if (it !== incoming) it
+                else it.copy(result = found.getOrNull(), looking = false, failed = found.isFailure)
+            }
+        }
+    }
+
+    fun dismissIncoming() { _incoming.value = null }
+
+    /** Adds the open recommendation to Want to Read. False if it couldn't be saved. */
+    suspend fun acceptIncoming(): Boolean {
+        val inc = _incoming.value ?: return false
+        val rec = inc.rec
+        val now = System.currentTimeMillis()
+        val ok = runCatching {
+            val entity = inc.result?.let { runCatching { shelf.bookSearch.entityFor(it, now) }.getOrNull() }
+                ?: ReadingListEntity(
+                    // Not found online: keyed by title and author so the same book isn't added twice.
+                    key = "link:" + normalizeTitle(rec.title) + "|" + (rec.author?.let(::normalizeTitle) ?: ""),
+                    title = rec.title,
+                    authors = rec.author,
+                    year = rec.year,
+                    pages = rec.pages,
+                    isbn = rec.isbn,
+                    description = null,
+                    coverPath = null,
+                    addedAt = now,
+                )
+            dao.insert(entity)
+        }.isSuccess
+        if (_incoming.value === inc) _incoming.value = null
+        return ok
+    }
+
+    /** Whether a list entry is the recommended book: same id, same ISBN, or same title and author. */
+    fun sameBook(entry: ReadingListEntity, rec: Recommendation, result: BookResult?): Boolean =
+        (result != null && entry.key == result.key) || (rec.key != null && entry.key == rec.key) ||
+            (rec.isbn != null && entry.isbn == rec.isbn) ||
+            (sameTitle(entry.title, rec.title) && sameAuthor(entry.authors, rec.author))
+
+    fun sameBook(book: BookEntity, rec: Recommendation): Boolean =
+        sameTitle(book.title, rec.title) && sameAuthor(book.author, rec.author)
 
     /** Searches as you type, after a short pause. */
     fun setQuery(query: String) {

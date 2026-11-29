@@ -147,6 +147,7 @@ object ListTransfer {
     internal fun parseLine(raw: String): ImportItem? {
         val line = raw.replace(MARKER, "").trim().trim('"', '“', '”', '\'')
         if (line.length < 2 || line.endsWith(":")) return null // blank or a heading like "Books:"
+        if (URL.containsMatchIn(line)) return null // a link, not a book
         BookSearch.isbnOf(line)?.let { return ImportItem(title = "", isbn = it) }
         val dash = SEPARATORS.firstNotNullOfOrNull { sep -> line.indexOf(sep).takeIf { it > 0 }?.let { it to sep } }
         val by = Regex("\\s(by|por)\\s", RegexOption.IGNORE_CASE).findAll(line).lastOrNull()
@@ -162,5 +163,6 @@ object ListTransfer {
 
     private val CHECKED = Regex("^\\s*(☑|✅|✓|✔|\\[[xX]])")
     private val MARKER = Regex("^\\s*(☐|□|■|•|·|◦|▪|-|\\*|–|\\[ ?]|\\d{1,3}[.)])\\s*")
+    private val URL = Regex("^(https?://|www\\.)\\S+$", RegexOption.IGNORE_CASE)
     private val SEPARATORS = listOf(" — ", " – ", " - ", " | ")
 }

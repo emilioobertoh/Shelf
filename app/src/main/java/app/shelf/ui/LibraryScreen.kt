@@ -92,6 +92,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import app.shelf.R
+import app.shelf.shelf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import app.shelf.data.ReadingStats
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -131,6 +134,9 @@ fun LibraryScreen(
         uri?.let(viewModel::onFolderChosen)
     }
     var showGoals by remember { mutableStateOf(false) }
+    var editName by remember { mutableStateOf(false) }
+    // The book whose details are open (long press), by id so the sheet follows changes like Mark as Finished.
+    var detailsFor by remember { mutableStateOf<Long?>(null) }
     val open: (BookEntity) -> Unit = { viewModel.open(it, onOpenReader) }
 
     Scaffold(
@@ -160,6 +166,7 @@ fun LibraryScreen(
                             onRescan = viewModel::rescan,
                             onChangeFolder = { pickFolder.launch(null) },
                             onOpenReadingList = onOpenReadingList,
+                            onEditName = { editName = true },
                         )
                     }
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -192,7 +199,7 @@ fun LibraryScreen(
                             list = list,
                             modifier = Modifier.animateItem(),
                             onOpen = { open(book) },
-                            onSetFinished = { viewModel.setFinished(book, it) },
+                            onDetails = { detailsFor = book.id },
                         )
                     }
                 }
@@ -205,6 +212,31 @@ fun LibraryScreen(
                 ) { CircularProgressIndicator() }
             }
         }
+    }
+
+    books.firstOrNull { it.id == detailsFor }?.let { book ->
+        ModalBottomSheet(
+            onDismissRequest = { detailsFor = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            LibraryBookDetails(
+                book = book,
+                viewModel = viewModel,
+                onRead = { detailsFor = null; open(book) },
+                onSetFinished = { viewModel.setFinished(book, it) },
+            )
+        }
+    }
+
+    if (editName) {
+        val settings = LocalContext.current.shelf.settings
+        val current by settings.senderName.collectAsState(initial = null)
+        val scope = rememberCoroutineScope()
+        SenderNameDialog(
+            initial = current.orEmpty(),
+            onSave = { name -> editName = false; scope.launch { settings.setSenderName(name) } },
+            onCancel = { editName = false },
+        )
     }
 
     if (showGoals) {
@@ -250,6 +282,7 @@ private fun Header(
     onRescan: () -> Unit,
     onChangeFolder: () -> Unit,
     onOpenReadingList: () -> Unit,
+    onEditName: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -269,6 +302,7 @@ private fun Header(
                 DropdownMenuItem(text = { Text("Want to Read") }, onClick = { menu = false; onOpenReadingList() })
                 DropdownMenuItem(text = { Text("Scan for New Books") }, onClick = { menu = false; onRescan() })
                 DropdownMenuItem(text = { Text("Change Folder") }, onClick = { menu = false; onChangeFolder() })
+                DropdownMenuItem(text = { Text("Your Name…") }, onClick = { menu = false; onEditName() })
             }
         }
     }
@@ -407,16 +441,15 @@ private fun BookTile(
     list: Boolean,
     modifier: Modifier = Modifier,
     onOpen: () -> Unit,
-    onSetFinished: (Boolean) -> Unit,
+    onDetails: () -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
     val isNew = book.lastOpenedAt == null && book.finishedAt == null
     val status = when {
         book.finishedAt != null -> "Finished"
         book.lastOpenedAt == null -> "New"
         else -> "${(book.progress * 100).roundToInt()}%"
     }
-    val clickable = Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true })
+    val clickable = Modifier.combinedClickable(onClick = onOpen, onLongClick = onDetails)
     Box(modifier) {
         if (list) {
             Column(clickable) {
@@ -463,13 +496,6 @@ private fun BookTile(
                     color = if (isNew) Accent else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (isNew) FontWeight.SemiBold else FontWeight.Normal,
                 )
-            }
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (book.finishedAt == null) {
-                DropdownMenuItem(text = { Text("Mark as Finished") }, onClick = { menu = false; onSetFinished(true) })
-            } else {
-                DropdownMenuItem(text = { Text("Mark as Not Finished") }, onClick = { menu = false; onSetFinished(false) })
             }
         }
     }

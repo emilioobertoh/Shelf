@@ -5,6 +5,9 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -17,7 +20,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.splashscreen.SplashScreen
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import app.shelf.data.Recommendation
 import app.shelf.importer.ListImport
 import app.shelf.reader.ReaderActivity
 import app.shelf.reminder.ReadingReminder
@@ -37,6 +43,7 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        holdSplash(installSplashScreen())
         super.onCreate(savedInstanceState)
         showList = savedInstanceState?.getBoolean(STATE_SHOW_LIST) ?: false
         enableEdgeToEdge()
@@ -67,10 +74,37 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+                // A recommendation link that was opened, over whichever screen is showing.
+                IncomingRecommendationSheet(readingList, onShowList = { showList = true })
             }
         }
         if (savedInstanceState == null) handleIntent(intent)
         askForNotificationsOnce()
+    }
+
+    /**
+     * Keeps the launch screen up until the library is ready and at least [SPLASH_MIN_MS] have
+     * passed (never more than [SPLASH_MAX_MS]), then fades it out while the icon grows a little,
+     * so it doesn't vanish the instant the first frame is drawn.
+     */
+    private fun holdSplash(splash: SplashScreen) {
+        val start = SystemClock.uptimeMillis()
+        splash.setKeepOnScreenCondition {
+            val elapsed = SystemClock.uptimeMillis() - start
+            elapsed < SPLASH_MAX_MS && (elapsed < SPLASH_MIN_MS || !viewModel.ready.value)
+        }
+        splash.setOnExitAnimationListener { provider ->
+            val view = provider.view
+            val icon = runCatching { provider.iconView }.getOrNull()
+            icon?.animate()?.scaleX(1.12f)?.scaleY(1.12f)?.setDuration(SPLASH_FADE_MS)
+                ?.setInterpolator(DecelerateInterpolator())?.start()
+            view.animate()
+                .alpha(0f)
+                .setDuration(SPLASH_FADE_MS)
+                .setInterpolator(AccelerateDecelerateInterpolator())
+                .withEndAction { provider.remove() }
+                .start()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -107,6 +141,14 @@ class MainActivity : ComponentActivity() {
         }
 
         when (intent.action) {
+            // A book recommended by a friend, from a link like https://emilioobertoh.github.io/shelf/r/#t=Dune…
+            Intent.ACTION_VIEW -> {
+                val rec = intent.data?.let(Recommendation::parse)
+                intent.action = null
+                if (rec != null) readingList.openRecommendation(rec)
+                else Toast.makeText(this, "That link isn't a book recommendation.", Toast.LENGTH_SHORT).show()
+                return
+            }
             ListImport.ACTION_OPEN_LIST -> {
                 intent.action = null
                 showList = true
@@ -116,9 +158,14 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                 intent.action = null
-                if (!text.isNullOrBlank()) {
-                    showList = true
-                    readingList.readImportText(text)
+                // A recommendation message shared to Shelf instead of its link tapped.
+                val rec = text?.let(Recommendation::find)
+                when {
+                    rec != null -> readingList.openRecommendation(rec)
+                    !text.isNullOrBlank() -> {
+                        showList = true
+                        readingList.readImportText(text)
+                    }
                 }
                 return
             }
@@ -132,6 +179,9 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val STATE_SHOW_LIST = "show_list"
         const val EXIT_WINDOW_MS = 2_000L
+        const val SPLASH_MIN_MS = 900L
+        const val SPLASH_MAX_MS = 2_500L
+        const val SPLASH_FADE_MS = 450L
     }
 
     /** Asks for notification permission the first time, so the morning reminder can be shown. */
