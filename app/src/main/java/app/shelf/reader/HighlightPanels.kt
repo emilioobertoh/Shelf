@@ -224,13 +224,29 @@ internal fun HighlightsList(
                     .clickable { onOpen(h) }
                     .padding(horizontal = 20.dp, vertical = 14.dp),
             ) {
-                Text(
-                    listOfNotNull(h.entity.chapter, dates.format(Date(h.entity.createdAt))).joinToString(" · "),
-                    color = theme.chromeText.copy(alpha = 0.55f),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // The chapter takes what's left after the date, and ends in "…" when it doesn't fit,
+                // so the date is always shown in full at the right.
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        h.entity.chapter.orEmpty(),
+                        color = theme.chromeText.copy(alpha = 0.55f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        dates.format(Date(h.entity.createdAt)),
+                        color = theme.chromeText.copy(alpha = 0.55f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 QuoteWithBar(h, theme, maxLines = 5)
                 h.entity.note?.let {
