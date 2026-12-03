@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.splashscreen.SplashScreen
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
@@ -39,6 +40,9 @@ class MainActivity : ComponentActivity() {
     private var showList by mutableStateOf(false)
     private var lastBackPress = 0L
 
+    /** The Welcome or What's New sheet, shown once after installing or updating. */
+    private var intro by mutableStateOf<Intro?>(null)
+
     private val askNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -46,6 +50,7 @@ class MainActivity : ComponentActivity() {
         holdSplash(installSplashScreen())
         super.onCreate(savedInstanceState)
         showList = savedInstanceState?.getBoolean(STATE_SHOW_LIST) ?: false
+        intro = savedInstanceState?.getString(STATE_INTRO)?.let(::introFrom)
         enableEdgeToEdge()
         setContent {
             ShelfTheme {
@@ -71,15 +76,53 @@ class MainActivity : ComponentActivity() {
                             gridState = libraryGrid,
                             onOpenReadingList = { showList = true },
                             onOpenReader = ::startReader,
+                            onShowWhatsNew = { intro = Intro.WhatsNew(since = null) },
                         )
                     }
                 }
                 // A recommendation link that was opened, over whichever screen is showing.
                 IncomingRecommendationSheet(readingList, onShowList = { showList = true })
+                intro?.let { IntroSheet(it, onDismiss = ::closeIntro) }
             }
         }
-        if (savedInstanceState == null) handleIntent(intent)
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+            showIntroOnce()
+        } else if (intro == null) {
+            askForNotificationsOnce()
+        }
+    }
+
+    /**
+     * The Welcome after installing, or What's New after an update, once per version: the
+     * version is recorded as seen as soon as its sheet is shown.
+     */
+    private fun showIntroOnce() = lifecycleScope.launch {
+        val settings = shelf.settings
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val current = PackageInfoCompat.getLongVersionCode(info).toInt()
+        val seen = settings.introSeenVersion.first()
+        intro = intro ?: when {
+            seen == null && info.firstInstallTime == info.lastUpdateTime -> Intro.Welcome
+            // Updated from a version before this sheet existed, so it's unknown which: mark the newest.
+            seen == null -> Intro.WhatsNew(since = current - 1)
+            seen < current -> Intro.WhatsNew(since = seen)
+            else -> null
+        }
+        if (seen != current) settings.setIntroSeenVersion(current)
+        // The notification permission prompt waits until the sheet is closed.
+        if (intro == null) askForNotificationsOnce()
+    }
+
+    private fun closeIntro() {
+        intro = null
         askForNotificationsOnce()
+    }
+
+    private fun introFrom(saved: String): Intro? = when {
+        saved == "welcome" -> Intro.Welcome
+        saved.startsWith("new:") -> Intro.WhatsNew(saved.removePrefix("new:").toIntOrNull())
+        else -> null
     }
 
     /**
@@ -110,6 +153,11 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_SHOW_LIST, showList)
+        when (val i = intro) {
+            Intro.Welcome -> outState.putString(STATE_INTRO, "welcome")
+            is Intro.WhatsNew -> outState.putString(STATE_INTRO, "new:${i.since ?: ""}")
+            null -> {}
+        }
     }
 
     private fun confirmExit() {
@@ -138,6 +186,12 @@ class MainActivity : ComponentActivity() {
             shelf.appScope.launch { ReadingReminder.show(applicationContext, force = true) }
             moveTaskToBack(true)
             return
+        }
+        // Debug builds only: `--es debug_intro welcome` (or `new:3`) shows that sheet, to try it
+        // without reinstalling, which would wipe the library.
+        if (debuggable) intent.getStringExtra("debug_intro")?.let {
+            intent.removeExtra("debug_intro")
+            intro = introFrom(it)
         }
 
         when (intent.action) {
@@ -178,6 +232,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val STATE_SHOW_LIST = "show_list"
+        const val STATE_INTRO = "intro"
         const val EXIT_WINDOW_MS = 2_000L
         const val SPLASH_MIN_MS = 900L
         const val SPLASH_MAX_MS = 2_500L

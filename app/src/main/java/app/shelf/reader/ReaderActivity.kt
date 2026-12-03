@@ -46,7 +46,7 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 
-enum class ReaderPanel { None, Appearance, Contents, Highlight, Selection }
+enum class ReaderPanel { None, Appearance, Brightness, Contents, Highlight, Selection }
 
 /** Text the reader has selected, shown in the Selection panel. */
 class SelectionInfo(val text: String, val locator: Locator, val atTop: Boolean)
@@ -113,6 +113,7 @@ class ReaderActivity : AppCompatActivity() {
         // Keep the screen on while a book is open. The flag belongs to this window only,
         // so it no longer applies once the reader closes or goes to the background.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyBrightness()
 
         root = FrameLayout(this)
         val container = FrameLayout(this).apply { id = R.id.reader_container }
@@ -130,6 +131,7 @@ class ReaderActivity : AppCompatActivity() {
                     onSeek = { index -> goToPosition(index) },
                     onOpenLink = { link -> goToLink(link) },
                     onSettingsChange = { updateSettings(it) },
+                    onBrightnessChange = { value, save -> updateBrightness(value, save) },
                     onOpenHighlight = { goToHighlight(it) },
                     onHighlightColor = { h, color -> setHighlightColor(h, color) },
                     onHighlightNote = { h, note -> setHighlightNote(h, note) },
@@ -464,6 +466,21 @@ class ReaderActivity : AppCompatActivity() {
         navigator.submitPreferences(settings.toEpubPreferences())
         applyPageTheme()
         shelf.appScope.launch { shelf.settings.saveReader(settings) }
+    }
+
+    /** Changes the reading brightness as the slider moves; saves it when it's let go. */
+    private fun updateBrightness(value: Double?, save: Boolean) {
+        ui.settings = ui.settings.copy(brightness = value)
+        applyBrightness()
+        if (save) shelf.appScope.launch { shelf.settings.saveReader(ui.settings) }
+    }
+
+    /** Brightness belongs to this window, so the phone's own setting is back once the book closes. */
+    private fun applyBrightness() {
+        window.attributes = window.attributes.apply {
+            screenBrightness = ui.settings.brightness?.toFloat()
+                ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
     }
 
     private fun applyPageTheme() {

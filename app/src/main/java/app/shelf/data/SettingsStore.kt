@@ -25,6 +25,8 @@ data class ReaderSettings(
      * at the very start of a paragraph that has hyphenated lines.
      */
     val hyphenate: Boolean = false,
+    /** Screen brightness while reading, 0.01 to 1. Null follows the phone's brightness. */
+    val brightness: Double? = null,
 )
 
 data class Goals(
@@ -66,6 +68,7 @@ class SettingsStore(private val context: Context) {
         val margins = doublePreferencesKey("reader_margins")
         val justify = booleanPreferencesKey("reader_justify")
         val hyphenate = booleanPreferencesKey("reader_hyphenate")
+        val brightness = doublePreferencesKey("reader_brightness")
         val dailyMinutes = intPreferencesKey("goal_daily_minutes")
         val yearlyBooks = intPreferencesKey("goal_yearly_books")
         val libraryTree = stringPreferencesKey("library_tree_uri")
@@ -77,6 +80,7 @@ class SettingsStore(private val context: Context) {
         val reminderMinute = intPreferencesKey("reminder_minute")
         val askedNotifications = booleanPreferencesKey("asked_notification_permission")
         val senderName = stringPreferencesKey("recommend_sender_name")
+        val introSeen = intPreferencesKey("intro_seen_version")
     }
 
     val reader: Flow<ReaderSettings> = context.dataStore.data.map { p ->
@@ -89,6 +93,7 @@ class SettingsStore(private val context: Context) {
             margins = p[Keys.margins] ?: d.margins,
             justify = p[Keys.justify] ?: d.justify,
             hyphenate = p[Keys.hyphenate] ?: d.hyphenate,
+            brightness = p[Keys.brightness],
         )
     }
 
@@ -144,6 +149,11 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setSenderName(name: String) = context.dataStore.edit { it[Keys.senderName] = name.trim() }
 
+    /** The versionCode whose Welcome or What's New was last shown. Null before the first one. */
+    val introSeenVersion: Flow<Int?> = context.dataStore.data.map { it[Keys.introSeen] }
+
+    suspend fun setIntroSeenVersion(versionCode: Int) = context.dataStore.edit { it[Keys.introSeen] = versionCode }
+
     suspend fun saveReader(s: ReaderSettings) = context.dataStore.edit { p ->
         p[Keys.theme] = s.themeId
         p[Keys.font] = s.fontId
@@ -152,6 +162,7 @@ class SettingsStore(private val context: Context) {
         p[Keys.margins] = s.margins
         p[Keys.justify] = s.justify
         p[Keys.hyphenate] = s.hyphenate
+        if (s.brightness == null) p.remove(Keys.brightness) else p[Keys.brightness] = s.brightness
     }
 
     suspend fun saveGoals(g: Goals) = context.dataStore.edit { p ->

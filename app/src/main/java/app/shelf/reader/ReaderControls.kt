@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,7 +53,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -61,7 +66,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.shelf.data.ReaderSettings
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 
@@ -77,6 +85,8 @@ fun ReaderControls(
     onSeek: (Int) -> Unit,
     onOpenLink: (Link) -> Unit,
     onSettingsChange: (ReaderSettings) -> Unit,
+    /** The new brightness (null: the phone's), and whether to save it. */
+    onBrightnessChange: (Double?, Boolean) -> Unit,
     onOpenHighlight: (Highlight) -> Unit,
     onHighlightColor: (Highlight, HighlightColor) -> Unit,
     onHighlightNote: (Highlight, String) -> Unit,
@@ -115,6 +125,9 @@ fun ReaderControls(
                 theme = theme,
                 onClose = onClose,
                 onContents = { state.panel = ReaderPanel.Contents },
+                onBrightness = {
+                    state.panel = if (state.panel == ReaderPanel.Brightness) ReaderPanel.None else ReaderPanel.Brightness
+                },
                 onAppearance = {
                     state.panel = if (state.panel == ReaderPanel.Appearance) ReaderPanel.None else ReaderPanel.Appearance
                 },
@@ -137,6 +150,15 @@ fun ReaderControls(
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             AppearancePanel(state.settings, theme, onSettingsChange)
+        }
+
+        AnimatedVisibility(
+            visible = visible && state.panel == ReaderPanel.Brightness,
+            enter = slideInVertically { it },
+            exit = slideOutVertically { it },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            BrightnessPanel(state.settings.brightness, theme, onBrightnessChange)
         }
 
         AnimatedVisibility(
@@ -212,6 +234,7 @@ private fun TopBar(
     theme: PageTheme,
     onClose: () -> Unit,
     onContents: () -> Unit,
+    onBrightness: () -> Unit,
     onAppearance: () -> Unit,
 ) {
     Row(
@@ -236,6 +259,10 @@ private fun TopBar(
         )
         RoundButton(theme, onContents) {
             Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Contents", tint = theme.chromeText, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(8.dp))
+        RoundButton(theme, onBrightness) {
+            SunIcon(theme.chromeText, Modifier.size(20.dp).semantics { contentDescription = "Brightness" })
         }
         Spacer(Modifier.width(8.dp))
         RoundButton(theme, onAppearance) {
@@ -479,6 +506,85 @@ private fun AppearancePanel(
                     colors = SwitchDefaults.colors(checkedTrackColor = theme.accent),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun BrightnessPanel(
+    brightness: Double?,
+    theme: PageTheme,
+    onChange: (Double?, Boolean) -> Unit,
+) {
+    // Where the slider sits while following the phone, until it's moved.
+    var value by remember { mutableFloatStateOf((brightness ?: 0.5).toFloat()) }
+    if (brightness != null) value = brightness.toFloat()
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(16.dp, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+            .background(theme.chrome)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+    ) {
+        Text("Brightness", color = theme.chromeText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SunIcon(theme.chromeText.copy(alpha = 0.6f), Modifier.size(16.dp))
+            Slider(
+                value = value,
+                onValueChange = {
+                    value = it
+                    onChange(it.toDouble(), false)
+                },
+                onValueChangeFinished = { onChange(value.toDouble(), true) },
+                valueRange = MIN_BRIGHTNESS..1f,
+                colors = SliderDefaults.colors(
+                    thumbColor = theme.accent,
+                    activeTrackColor = if (brightness == null) theme.chromeText.copy(alpha = 0.35f) else theme.accent,
+                    inactiveTrackColor = theme.chromeText.copy(alpha = 0.18f),
+                ),
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+            )
+            SunIcon(theme.chromeText, Modifier.size(24.dp))
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Use Phone Brightness", color = theme.chromeText, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Switch(
+                checked = brightness == null,
+                onCheckedChange = { usePhone -> onChange(if (usePhone) null else value.toDouble(), true) },
+                colors = SwitchDefaults.colors(checkedTrackColor = theme.accent),
+            )
+        }
+    }
+}
+
+private const val MIN_BRIGHTNESS = 0.01f
+
+/** A sun: a circle with eight rays. Drawn here since the core icon set has none. */
+@Composable
+private fun SunIcon(color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val c = center
+        val r = size.minDimension / 2
+        drawCircle(color, radius = r * 0.36f, center = c)
+        val stroke = r * 0.16f
+        repeat(8) { i ->
+            val a = i * PI / 4
+            val dx = cos(a).toFloat(); val dy = sin(a).toFloat()
+            drawLine(
+                color,
+                start = Offset(c.x + dx * r * 0.58f, c.y + dy * r * 0.58f),
+                end = Offset(c.x + dx * r * 0.92f, c.y + dy * r * 0.92f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
         }
     }
 }

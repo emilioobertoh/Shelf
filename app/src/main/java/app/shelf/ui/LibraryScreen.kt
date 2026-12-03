@@ -108,6 +108,7 @@ fun LibraryScreen(
     gridState: LazyGridState,
     onOpenReadingList: () -> Unit,
     onOpenReader: () -> Unit,
+    onShowWhatsNew: () -> Unit,
 ) {
     val books by viewModel.books.collectAsState()
     val wantToRead by readingList.entries.collectAsState()
@@ -167,6 +168,7 @@ fun LibraryScreen(
                             onChangeFolder = { pickFolder.launch(null) },
                             onOpenReadingList = onOpenReadingList,
                             onEditName = { editName = true },
+                            onWhatsNew = onShowWhatsNew,
                         )
                     }
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -283,6 +285,7 @@ private fun Header(
     onChangeFolder: () -> Unit,
     onOpenReadingList: () -> Unit,
     onEditName: () -> Unit,
+    onWhatsNew: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -303,6 +306,7 @@ private fun Header(
                 DropdownMenuItem(text = { Text("Scan for New Books") }, onClick = { menu = false; onRescan() })
                 DropdownMenuItem(text = { Text("Change Folder") }, onClick = { menu = false; onChangeFolder() })
                 DropdownMenuItem(text = { Text("Your Name…") }, onClick = { menu = false; onEditName() })
+                DropdownMenuItem(text = { Text("What's New") }, onClick = { menu = false; onWhatsNew() })
             }
         }
     }
