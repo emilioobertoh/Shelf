@@ -5,7 +5,7 @@ A local-first EPUB reader for Android, modelled on Apple Books. Point it at a fo
 ## Features
 
 - **Library:** scans a folder you choose (and its subfolders) for EPUBs. Shows covers, a Continue Reading card, progress per book, and a grid or list view sorted by recently read, title, author or date added. Long-press a book for its details (description, year and pages from Open Library), Recommend, and Mark as Finished. Press Back twice to leave the app.
-- **Reader:** paginated reading with tap and swipe page turns, a table of contents, and a scrubber to jump anywhere.
+- **Reader:** paginated reading with tap and swipe page turns, a table of contents, and a scrubber to jump anywhere. Opening a book shows its cover, then zooms into it with a blur while the first page loads.
   - Themes: Original, Sepia, Quiet and Night.
   - Fonts: the book's own, Charter, Literata, Source Serif or Sans Serif.
   - Text size, line spacing, margins, justification and hyphenation (off by default, because Android's WebView misplaces a selection handle when it's on).
