@@ -30,6 +30,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import android.graphics.BitmapFactory
+import android.os.SystemClock
+import androidx.compose.ui.graphics.asImageBitmap
+import app.shelf.reader.PageThemes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.readium.r2.shared.publication.services.positions
 
 /** What Open Library knows about a library book, for its details sheet and recommendations. */
@@ -141,8 +148,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     val message = _message.asStateFlow()
     fun clearMessage() { _message.value = null }
 
-    private val _opening = MutableStateFlow(false)
+    /** The book being opened, shown as its cover over the library until the reader takes over. */
+    private val _opening = MutableStateFlow<Opening?>(null)
     val opening = _opening.asStateFlow()
+
+    /** The reader is showing, so the cover over the library can go. */
+    fun openingHandedOff() { _opening.value = null }
+
+    /** A book is loading; ignores taps on others meanwhile. */
+    private var loading = false
 
     init {
         // Pick up new or removed files every time the app starts.
@@ -201,10 +215,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opens the EPUB with Readium and hands it to the reader. Calls [onReady] on success. */
     fun open(book: BookEntity, onReady: () -> Unit) {
-        if (_opening.value) return
-        _opening.value = true
+        if (_opening.value != null || loading) return
+        loading = true
         viewModelScope.launch {
+            var handedOff = false
             try {
+                val settings = shelf.settings.reader.first()
+                val cover = book.coverPath?.let { path ->
+                    withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path)?.asImageBitmap() }
+                }
+                val scene = Opening(book.title, cover, PageThemes.byId(settings.themeId).background)
+                _opening.value = scene
+                val shownAt = SystemClock.uptimeMillis()
                 shelf.openBook?.let {
                     it.publication.close()
                     shelf.openBook = null
@@ -221,12 +243,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     publication = publication,
                     initialLocator = book.locator(),
                     positions = positions,
-                    settings = shelf.settings.reader.first(),
+                    settings = settings,
+                    opening = scene,
                 )
                 shelf.db.books().markOpened(book.id, System.currentTimeMillis())
+                // Let the cover finish coming up, so the reader starts from where it stopped.
+                delay((OPENING_IN_MS - (SystemClock.uptimeMillis() - shownAt)).coerceAtLeast(0L))
                 onReady()
+                handedOff = true
             } finally {
-                _opening.value = false
+                loading = false
+                // On success the cover stays until the reader is showing (see openingHandedOff).
+                if (!handedOff) _opening.value = null
             }
         }
     }

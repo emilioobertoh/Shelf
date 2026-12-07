@@ -118,7 +118,6 @@ fun LibraryScreen(
     val stats by viewModel.stats.collectAsState()
     val goals by viewModel.goals.collectAsState()
     val scanning by viewModel.scanning.collectAsState()
-    val opening by viewModel.opening.collectAsState()
     val message by viewModel.message.collectAsState()
     val layout by viewModel.layout.collectAsState()
     val reminder by viewModel.reminder.collectAsState()
@@ -207,12 +206,6 @@ fun LibraryScreen(
                 }
             }
 
-            if (opening) {
-                Box(
-                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center,
-                ) { CircularProgressIndicator() }
-            }
         }
     }
 

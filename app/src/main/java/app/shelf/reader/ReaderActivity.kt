@@ -32,6 +32,8 @@ import app.shelf.R
 import app.shelf.data.HighlightEntity
 import app.shelf.data.ReaderSettings
 import app.shelf.shelf
+import android.graphics.drawable.ColorDrawable
+import app.shelf.ui.BookOpeningReveal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -81,6 +83,10 @@ class ReaderActivity : AppCompatActivity() {
     /** Chrome's selection mode, while text is selected and no handle is being dragged. */
     private var selectionMode: ActionMode? = null
     private var selectionJob: Job? = null
+    /** The cover from the library, until the zoom into it ends. */
+    private var intro: ComposeView? = null
+    /** The first page is drawn, so the zoomed cover can fade to show it. */
+    private var pageReady by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val openBook = shelf.openBook
@@ -102,6 +108,7 @@ class ReaderActivity : AppCompatActivity() {
                     // A chapter finished loading. The first page change can fire before that,
                     // and a script sent then is lost, so send them again here.
                     override fun onPageLoaded() {
+                        startIntroSoon()
                         if (::navigator.isInitialized) lifecycleScope.launch { injectPageScripts() }
                     }
                 },
@@ -146,6 +153,19 @@ class ReaderActivity : AppCompatActivity() {
             }
         }
         root.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        book.opening?.takeIf { savedInstanceState == null }?.let { opening ->
+            // The page colour from the first frame, so nothing flashes before the cover is drawn.
+            window.setBackgroundDrawable(ColorDrawable(opening.background.toArgb()))
+            intro = ComposeView(this).apply {
+                setContent { BookOpeningReveal(opening, pageReady, onDone = ::endIntro) }
+            }
+            root.addView(intro, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            // In case the page-loaded signal never comes.
+            lifecycleScope.launch {
+                delay(INTRO_MAX_WAIT_MS)
+                pageReady = true
+            }
+        }
         setContentView(root)
 
         // Keep the page area the same size whether or not the system bars are showing,
@@ -468,6 +488,20 @@ class ReaderActivity : AppCompatActivity() {
         shelf.appScope.launch { shelf.settings.saveReader(settings) }
     }
 
+    /** The page is loaded; give the WebView a moment to paint it before the cover fades. */
+    private fun startIntroSoon() {
+        if (intro == null || pageReady) return
+        lifecycleScope.launch {
+            delay(INTRO_PAINT_MS)
+            pageReady = true
+        }
+    }
+
+    private fun endIntro() {
+        intro?.let { root.removeView(it) }
+        intro = null
+    }
+
     /** Changes the reading brightness as the slider moves; saves it when it's let go. */
     private fun updateBrightness(value: Double?, save: Boolean) {
         ui.settings = ui.settings.copy(brightness = value)
@@ -502,6 +536,10 @@ class ReaderActivity : AppCompatActivity() {
 
     companion object {
         private const val NAVIGATOR_TAG = "navigator"
+        /** After the first page loads, before the cover fades. */
+        private const val INTRO_PAINT_MS = 80L
+        /** The cover fades by then even if the page hasn't said it's loaded. */
+        private const val INTRO_MAX_WAIT_MS = 2_000L
 
         /**
          * Chrome sometimes paints a chapter from a stale first layout: a list item that runs onto

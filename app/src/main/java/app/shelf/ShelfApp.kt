@@ -27,6 +27,8 @@ class OpenBook(
     val initialLocator: Locator?,
     val positions: List<Locator>,
     val settings: ReaderSettings,
+    /** The cover the reader zooms into as it opens, if the book was opened from the library. */
+    val opening: app.shelf.ui.Opening? = null,
 )
 
 class ShelfApp : Application() {

@@ -17,7 +17,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.pm.PackageInfoCompat
@@ -83,6 +85,9 @@ class MainActivity : ComponentActivity() {
                 // A recommendation link that was opened, over whichever screen is showing.
                 IncomingRecommendationSheet(readingList, onShowList = { showList = true })
                 intro?.let { IntroSheet(it, onDismiss = ::closeIntro) }
+                // The cover of the book being opened, over everything until the reader shows.
+                val opening by viewModel.opening.collectAsState()
+                opening?.let { BookOpeningOverlay(it) }
             }
         }
         if (savedInstanceState == null) {
@@ -175,7 +180,16 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    private fun startReader() = startActivity(Intent(this, ReaderActivity::class.java))
+    // No window animation: the reader starts by drawing the same cover, then zooms into it.
+    private fun startReader() = startActivity(
+        Intent(this, ReaderActivity::class.java),
+        ActivityOptionsCompat.makeCustomAnimation(this, 0, 0).toBundle(),
+    )
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.openingHandedOff()
+    }
 
     private fun handleIntent(intent: Intent) {
         // Debug builds only: `adb shell am start -n app.shelf/.ui.MainActivity --ez debug_reminder true`
