@@ -1,6 +1,6 @@
 package app.shelf.ui
 
-import android.graphics.BitmapFactory
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,7 +56,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
@@ -68,14 +67,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.shelf.data.BookEntity
@@ -97,8 +95,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import app.shelf.data.ReadingStats
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,17 +106,17 @@ fun LibraryScreen(
     onOpenReader: () -> Unit,
     onShowWhatsNew: () -> Unit,
 ) {
-    val books by viewModel.books.collectAsState()
-    val wantToRead by readingList.entries.collectAsState()
-    val continueBook by viewModel.continueReading.collectAsState()
-    val sort by viewModel.sort.collectAsState()
-    val folder by viewModel.libraryFolder.collectAsState()
-    val stats by viewModel.stats.collectAsState()
-    val goals by viewModel.goals.collectAsState()
-    val scanning by viewModel.scanning.collectAsState()
-    val message by viewModel.message.collectAsState()
-    val layout by viewModel.layout.collectAsState()
-    val reminder by viewModel.reminder.collectAsState()
+    val books by viewModel.books.collectAsStateWithLifecycle()
+    val wantToRead by readingList.entries.collectAsStateWithLifecycle()
+    val continueBook by viewModel.continueReading.collectAsStateWithLifecycle()
+    val sort by viewModel.sort.collectAsStateWithLifecycle()
+    val folder by viewModel.libraryFolder.collectAsStateWithLifecycle()
+    val stats by viewModel.stats.collectAsStateWithLifecycle()
+    val goals by viewModel.goals.collectAsStateWithLifecycle()
+    val scanning by viewModel.scanning.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val layout by viewModel.layout.collectAsStateWithLifecycle()
+    val reminder by viewModel.reminder.collectAsStateWithLifecycle()
 
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -156,7 +152,7 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                     verticalArrangement = Arrangement.spacedBy(if (list) 16.dp else 22.dp),
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                         Header(
                             scanning = scanning,
                             layout = layout,
@@ -170,18 +166,18 @@ fun LibraryScreen(
                             onWhatsNew = onShowWhatsNew,
                         )
                     }
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "goals", span = { GridItemSpan(maxLineSpan) }, contentType = "goals") {
                         stats?.let { GoalsCard(it) { showGoals = true } }
                     }
                     if (continueBook != null) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
                             ContinueReading(continueBook) { open(continueBook) }
                         }
                     }
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "want", span = { GridItemSpan(maxLineSpan) }, contentType = "want") {
                         WantToReadRow(wantToRead, onSeeAll = onOpenReadingList, onOpenBook = open)
                     }
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "all", span = { GridItemSpan(maxLineSpan) }, contentType = "all") {
                         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 if (books.isEmpty()) "No EPUBs found in this folder yet" else "All Books",
@@ -194,7 +190,7 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    items(books, key = { it.id }) { book ->
+                    items(books, key = { it.id }, contentType = { if (list) "row" else "tile" }) { book ->
                         BookTile(
                             book = book,
                             list = list,
@@ -311,7 +307,8 @@ private fun GoalsCard(stats: ReadingStats, onClick: () -> Unit) {
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             GoalRing(
@@ -336,7 +333,7 @@ private fun GoalsCard(stats: ReadingStats, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
-                val today = remember { java.time.LocalDate.now() }
+                val today = stats.today
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     stats.lastSevenDays.forEachIndexed { i, met ->
                         val day = today.minusDays((6 - i).toLong())
@@ -368,8 +365,8 @@ private fun GoalsCard(stats: ReadingStats, onClick: () -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Streak ${stats.currentStreak} ${if (stats.currentStreak == 1) "day" else "days"}  ·  " +
-                        "${stats.booksFinishedThisYear} of ${stats.yearlyGoalBooks} books this year",
+                    "${stats.currentStreak}-day streak  ·  " +
+                        "${stats.booksFinishedThisYear} of ${stats.yearlyGoalBooks} books",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -405,10 +402,11 @@ private fun ContinueReading(book: BookEntity, onOpen: () -> Unit) {
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+            onClick = onOpen,
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cover(book, Modifier.width(78.dp))
+                Cover(book, 78.dp, Modifier.width(78.dp))
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -451,7 +449,7 @@ private fun BookTile(
         if (list) {
             Column(clickable) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Cover(book, Modifier.width(56.dp))
+                    Cover(book, 56.dp, Modifier.width(56.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(book.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
@@ -484,7 +482,7 @@ private fun BookTile(
             }
         } else {
             Column(clickable) {
-                Cover(book, Modifier.fillMaxWidth())
+                Cover(book, 108.dp, Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 Text(book.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
                 Text(
@@ -499,12 +497,8 @@ private fun BookTile(
 }
 
 @Composable
-private fun Cover(book: BookEntity, modifier: Modifier) {
-    val bitmap by produceState<ImageBitmap?>(null, book.coverPath) {
-        value = book.coverPath?.let { path ->
-            withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path)?.asImageBitmap() }
-        }
-    }
+private fun Cover(book: BookEntity, width: Dp, modifier: Modifier) {
+    val cover by rememberCover(book.coverPath, width)
     val shape = RoundedCornerShape(6.dp)
     Box(
         modifier
@@ -513,10 +507,10 @@ private fun Cover(book: BookEntity, modifier: Modifier) {
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        val image = bitmap
+        val image = cover.bitmap
         if (image != null) {
             Image(image, contentDescription = book.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        } else {
+        } else if (!cover.loading) {
             // Simple generated cover for books without one.
             Box(
                 Modifier.fillMaxSize().background(

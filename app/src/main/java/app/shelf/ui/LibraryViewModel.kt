@@ -26,17 +26,15 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import android.graphics.BitmapFactory
 import android.os.SystemClock
-import androidx.compose.ui.graphics.asImageBitmap
 import app.shelf.reader.PageThemes
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import org.readium.r2.shared.publication.services.positions
 
 /** What Open Library knows about a library book, for its details sheet and recommendations. */
@@ -128,18 +126,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val stats: StateFlow<ReadingStats?> = run {
+    val stats: StateFlow<ReadingStats?> = flow {
+        // Worked out each time the library comes back on screen, so a new day or year counts.
         val year = LocalDate.now().year
         val zone = ZoneId.systemDefault()
         val from = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
         val until = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
-        combine(
+        emitAll(combine(
             shelf.db.sessions().observeDailyTotals(),
             shelf.settings.goals,
             shelf.db.books().observeFinishedBetween(from, until),
-        ) { totals, goals, finished -> StatsCalculator.compute(totals, goals, finished) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-    }
+        ) { totals, goals, finished -> StatsCalculator.compute(totals, goals, finished) })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _scanning = MutableStateFlow(false)
     val scanning = _scanning.asStateFlow()
@@ -222,7 +220,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val settings = shelf.settings.reader.first()
                 val cover = book.coverPath?.let { path ->
-                    withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path)?.asImageBitmap() }
+                    Covers.load(path, Int.MAX_VALUE)
                 }
                 val scene = Opening(book.title, cover, PageThemes.byId(settings.themeId).background)
                 _opening.value = scene

@@ -430,6 +430,7 @@ class ReaderActivity : AppCompatActivity() {
     private suspend fun injectPageScripts() {
         navigator.evaluateJavascript(SELECTION_SCROLL_LOCK)
         navigator.evaluateJavascript(REPAINT_ONCE)
+        navigator.evaluateJavascript(SELECTION_COLOR)
     }
 
     override fun onStart() {
@@ -563,9 +564,26 @@ class ReaderActivity : AppCompatActivity() {
         """.trimIndent()
 
         /**
+         * Chrome's own selection colour is a solid pale blue, which hides the light text of the
+         * dark page themes. A see-through blue keeps the text readable on every theme.
+         */
+        private val SELECTION_COLOR = """
+            (function() {
+              if (document.getElementById('shelf-selection')) return;
+              var style = document.createElement('style');
+              style.id = 'shelf-selection';
+              style.textContent = '::selection { background-color: rgba(77, 163, 255, 0.4) !important; }';
+              document.head.appendChild(style);
+            })();
+        """.trimIndent()
+
+        /**
          * Paginated chapters are one wide page of CSS columns. While a selection handle is dragged,
-         * Chrome scrolls that page sideways, so the handle stops following the finger and the
-         * selection jumps (readium/kotlin-toolkit#325). Hold the page still while text is selected.
+         * Chrome scrolls that page sideways (readium/kotlin-toolkit#325). Scrolling it back isn't
+         * enough: a touch that arrives in between is read against the shifted page, lands in the
+         * column before, and the selection flips upwards for a frame. So while text is selected, the
+         * page on screen is the only scroll-snap position, and Chrome's scroll ends where it began.
+         * The scroll listener stays as a fallback.
          */
         private val SELECTION_SCROLL_LOCK = """
             (function() {
@@ -573,10 +591,27 @@ class ReaderActivity : AppCompatActivity() {
               window.__shelfSelectionLock = true;
               var page = document.scrollingElement;
               var locked = null;
+              var anchor = document.createElement('div');
+              anchor.style.cssText = 'position:absolute;top:0;height:1px;visibility:hidden;' +
+                'pointer-events:none;scroll-snap-align:start;';
+              function lock() {
+                locked = page.scrollLeft;
+                anchor.style.left = '0px';
+                anchor.style.width = window.innerWidth + 'px';
+                document.body.appendChild(anchor);
+                anchor.style.left = -anchor.getBoundingClientRect().left + 'px';
+                page.style.setProperty('scroll-snap-type', 'x mandatory', 'important');
+              }
+              function unlock() {
+                locked = null;
+                page.style.removeProperty('scroll-snap-type');
+                anchor.remove();
+              }
               document.addEventListener('selectionchange', function() {
                 var s = window.getSelection();
-                if (s && !s.isCollapsed) { if (locked === null) locked = page.scrollLeft; }
-                else locked = null;
+                var selected = s && !s.isCollapsed;
+                if (selected && locked === null) lock();
+                else if (!selected && locked !== null) unlock();
               });
               window.addEventListener('scroll', function() {
                 if (locked !== null && page.scrollLeft !== locked) page.scrollLeft = locked;

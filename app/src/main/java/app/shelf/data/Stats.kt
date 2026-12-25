@@ -4,6 +4,7 @@ import java.time.LocalDate
 
 /** Everything the goals card shows, computed from reading sessions + goals. */
 data class ReadingStats(
+    val today: LocalDate,
     val todayMinutes: Int,
     val dailyGoalMinutes: Int,
     val currentStreak: Int,
@@ -45,6 +46,7 @@ object StatsCalculator {
         }
 
         return ReadingStats(
+            today = today,
             todayMinutes = minutesByDay[todayDay] ?: 0,
             dailyGoalMinutes = goal,
             currentStreak = current,

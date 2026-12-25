@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -77,7 +78,7 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
                 val match = byTitle[normalizeTitle(entry.title)]?.firstOrNull { sameAuthor(entry.authors, it.author) }
                 ListEntry(entry, match)
             }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val sort: StateFlow<ListSort> =
         shelf.settings.listSort.stateIn(viewModelScope, SharingStarted.Eagerly, ListSort.NEWEST)
@@ -89,7 +90,7 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
     /** Keys already on the list, to show a check instead of + in the results. */
     val savedKeys: StateFlow<Set<String>> =
         entries.map { list -> list.map { it.entity.key }.toSet() }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     private val _search = MutableStateFlow(SearchState())
     val search = _search.asStateFlow()
@@ -193,7 +194,7 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Recommendations ----
 
     val libraryBooks: StateFlow<List<BookEntity>> =
-        shelf.db.books().observeLibrary().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        shelf.db.books().observeLibrary().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _incoming = MutableStateFlow<IncomingRecommendation?>(null)
     val incoming = _incoming.asStateFlow()

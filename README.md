@@ -10,7 +10,7 @@ A local-first EPUB reader for Android, modelled on Apple Books. Point it at a fo
   - Fonts: the book's own, Charter, Literata, Source Serif or Sans Serif.
   - Text size, line spacing, margins, justification and hyphenation (off by default, because Android's WebView misplaces a selection handle when it's on).
   - Brightness: the sun button sets the reader's own brightness, remembered between sessions, or follows the phone's.
-- **Highlights and notes:** select text to highlight it in one of five colours or add a note. Tap a highlight to change or delete it, and find them all, newest first, under Contents → Highlights.
+- **Highlights and notes:** select text to highlight it in one of five colours or add a note. The page stays still while you adjust the selection. Tap a highlight to change or delete it, and find them all, newest first, under Contents → Highlights.
 - **Want to Read:** search for books by title, author or ISBN and keep a list of what to read next, with covers and descriptions saved for offline use. English editions come first, then Spanish ones. Books you already have show as In Library.
   - Import a list from a text file, a Shelf backup, a Google Keep note, or any app's Share button (one "Title — Author" per line). Choose to merge it into your list or replace it. Imports run in the background with a progress notification, so you can keep reading, and list any books Open Library and Google Books couldn't find.
   - Export as text through the share sheet (to paste into Keep or anywhere) or as a JSON backup file.

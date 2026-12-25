@@ -1,5 +1,6 @@
 package app.shelf.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.Manifest
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -61,7 +62,6 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -106,15 +106,15 @@ fun ReadingListScreen(
     onBack: () -> Unit,
     onOpenBook: (BookEntity) -> Unit,
 ) {
-    val entries by viewModel.entries.collectAsState()
-    val search by viewModel.search.collectAsState()
-    val saved by viewModel.savedKeys.collectAsState()
-    val adding by viewModel.adding.collectAsState()
-    val message by viewModel.message.collectAsState()
-    val sort by viewModel.sort.collectAsState()
-    val importProgress by viewModel.importProgress.collectAsState()
-    val report by viewModel.report.collectAsState()
-    val pendingImport by viewModel.pendingImport.collectAsState()
+    val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val search by viewModel.search.collectAsStateWithLifecycle()
+    val saved by viewModel.savedKeys.collectAsStateWithLifecycle()
+    val adding by viewModel.adding.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val sort by viewModel.sort.collectAsStateWithLifecycle()
+    val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
+    val report by viewModel.report.collectAsStateWithLifecycle()
+    val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<ListEntry?>(null) }
     val focus = LocalFocusManager.current
     val context = LocalContext.current
@@ -459,8 +459,12 @@ fun WantToReadRow(entries: List<ListEntry>, onSeeAll: () -> Unit, onOpenBook: (B
                 rowState.animateScrollToItem(0)
             }
         }
+        val shown = entries.take(12)
+        // Every tile keeps room for two title lines, and for "In Library" if any book has it, so
+        // the row stays the same height as it scrolls and the section below doesn't move.
+        val anyInLibrary = shown.any { it.inLibrary != null }
         LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(entries.take(12), key = { it.entity.id }) { entry ->
+            items(shown, key = { it.entity.id }) { entry ->
                 Column(
                     Modifier.width(92.dp).clickable {
                         val book = entry.inLibrary
@@ -469,9 +473,9 @@ fun WantToReadRow(entries: List<ListEntry>, onSeeAll: () -> Unit, onOpenBook: (B
                 ) {
                     BookCover(entry.entity.coverPath, null, entry.entity.title, Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
-                    Text(entry.entity.title, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
-                    if (entry.inLibrary != null) {
-                        Text("In Library", fontSize = 11.sp, color = Accent, fontWeight = FontWeight.SemiBold)
+                    Text(entry.entity.title, fontSize = 12.sp, fontWeight = FontWeight.Medium, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                    if (anyInLibrary) {
+                        Text(if (entry.inLibrary != null) "In Library" else "", fontSize = 11.sp, color = Accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -524,11 +528,12 @@ private val thumbnails = LruCache<String, ImageBitmap>(80)
 /** A cover from a saved file or a URL, with a plain generated cover while loading or if there is none. */
 @Composable
 internal fun BookCover(path: String?, url: String?, title: String, modifier: Modifier) {
-    val bitmap by produceState(url?.let { thumbnails.get(it) }, path, url) {
-        if (value != null) return@produceState
+    // Every caller shows covers at 104 dp or less, so they can share one decoded copy.
+    val saved by rememberCover(path, 104.dp)
+    val thumbnail by produceState(url?.let { thumbnails.get(it) }, path, url) {
+        if (value != null || path != null) return@produceState
         value = withContext(Dispatchers.IO) {
             when {
-                path != null -> BitmapFactory.decodeFile(path)?.asImageBitmap()
                 url != null -> runCatching {
                     val conn = URL(url).openConnection() as HttpURLConnection
                     conn.connectTimeout = 10_000
@@ -554,10 +559,10 @@ internal fun BookCover(path: String?, url: String?, title: String, modifier: Mod
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        val image = bitmap
+        val image = saved.bitmap ?: thumbnail
         if (image != null) {
             Image(image, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        } else {
+        } else if (!saved.loading) {
             Box(
                 Modifier.fillMaxSize()
                     .background(Brush.verticalGradient(listOf(Color(0xFFD9DEE6), Color(0xFF9AA6B8))))

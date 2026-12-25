@@ -1,5 +1,6 @@
 package app.shelf.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -30,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -149,9 +149,9 @@ suspend fun shareRecommendation(context: Context, rec: Recommendation, coverPath
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IncomingRecommendationSheet(viewModel: ReadingListViewModel, onShowList: () -> Unit) {
-    val incoming by viewModel.incoming.collectAsState()
-    val entries by viewModel.entries.collectAsState()
-    val library by viewModel.libraryBooks.collectAsState()
+    val incoming by viewModel.incoming.collectAsStateWithLifecycle()
+    val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val library by viewModel.libraryBooks.collectAsStateWithLifecycle()
     val inc = incoming ?: return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
