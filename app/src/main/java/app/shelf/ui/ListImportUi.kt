@@ -151,7 +151,7 @@ fun ImportChoiceDialog(list: ParsedList, currentCount: Int, onChoose: (ImportMod
                 )
                 Text("Merge keeps your ${plural(currentCount, "book")} and adds the ones that are missing.")
                 if (currentCount > 0) {
-                    Text("Replace makes your list match the import: books that aren't in it are removed once it finishes.")
+                    Text("Replace makes your list match the import: books that aren't in it are removed once it finishes. Finished books stay.")
                 }
             }
         },

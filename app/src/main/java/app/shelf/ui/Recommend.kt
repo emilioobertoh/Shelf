@@ -188,7 +188,7 @@ fun IncomingRecommendationSheet(viewModel: ReadingListViewModel, onShowList: () 
                     }
                     Spacer(Modifier.height(8.dp))
                     when {
-                        onList != null -> Text("Already on your Want to Read list", fontSize = 13.sp, color = Accent, fontWeight = FontWeight.SemiBold)
+                        onList != null -> Text(if (onList.finishedAt != null) "You've finished this book" else "Already on your Want to Read list", fontSize = 13.sp, color = Accent, fontWeight = FontWeight.SemiBold)
                         inLibrary != null -> Text("Already in your library", fontSize = 13.sp, color = Accent, fontWeight = FontWeight.SemiBold)
                         inc.looking -> Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)

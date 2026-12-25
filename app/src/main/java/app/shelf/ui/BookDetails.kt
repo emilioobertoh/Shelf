@@ -109,9 +109,12 @@ fun LibraryBookDetails(
     }
 }
 
+/** "Finished 15 Nov 2026". */
+internal fun finishedOn(time: Long): String = "Finished " + Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate()
+    .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+
 private fun status(book: BookEntity): String = when {
-    book.finishedAt != null -> "Finished " + Instant.ofEpochMilli(book.finishedAt).atZone(ZoneId.systemDefault()).toLocalDate()
-        .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+    book.finishedAt != null -> finishedOn(book.finishedAt)
     book.lastOpenedAt == null -> "New"
     else -> "${(book.progress * 100).roundToInt()}% read"
 }

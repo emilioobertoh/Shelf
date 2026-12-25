@@ -11,6 +11,7 @@ import app.shelf.data.BookResult
 import app.shelf.data.Goals
 import app.shelf.data.LibraryLayout
 import app.shelf.data.LibrarySort
+import app.shelf.data.ListMatching
 import app.shelf.data.sortedFor
 import app.shelf.data.Reminder
 import app.shelf.reminder.ReadingReminder
@@ -29,11 +30,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import android.os.SystemClock
 import app.shelf.reader.PageThemes
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import org.readium.r2.shared.publication.services.positions
 
@@ -135,8 +138,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         emitAll(combine(
             shelf.db.sessions().observeDailyTotals(),
             shelf.settings.goals,
-            shelf.db.books().observeFinishedBetween(from, until),
-        ) { totals, goals, finished -> StatsCalculator.compute(totals, goals, finished) })
+            shelf.db.books().observeAll(),
+            shelf.db.readingList().observe(),
+        ) { totals, goals, books, list ->
+            StatsCalculator.compute(totals, goals, ListMatching.finishedBetween(list, books, from, until))
+        }.flowOn(Dispatchers.Default))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _scanning = MutableStateFlow(false)
@@ -203,7 +209,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFinished(book: BookEntity, finished: Boolean) {
         viewModelScope.launch {
-            shelf.db.books().setFinished(book.id, if (finished) System.currentTimeMillis() else null)
+            if (finished) {
+                shelf.db.books().setFinished(book.id, System.currentTimeMillis())
+            } else {
+                // Other copies and its Want to Read entry would otherwise keep it finished.
+                val books = shelf.db.books().all()
+                ListMatching.copies(book, books).forEach { shelf.db.books().setFinished(it.id, null) }
+                ListMatching.match(shelf.db.readingList().all(), books)
+                    .filter { it.book?.id == book.id && it.entity.finishedAt != null }
+                    .forEach { shelf.db.readingList().setFinished(it.entity.id, null) }
+            }
         }
     }
 

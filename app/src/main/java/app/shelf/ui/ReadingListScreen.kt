@@ -87,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.shelf.data.BookEntity
 import app.shelf.data.BookResult
+import app.shelf.data.ListEntry
+import app.shelf.data.ListMatching
 import app.shelf.data.ListSort
 import app.shelf.data.ReadingListEntity
 import app.shelf.data.Recommendation
@@ -107,6 +109,7 @@ fun ReadingListScreen(
     onOpenBook: (BookEntity) -> Unit,
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val library by viewModel.libraryBooks.collectAsStateWithLifecycle()
     val search by viewModel.search.collectAsStateWithLifecycle()
     val saved by viewModel.savedKeys.collectAsStateWithLifecycle()
     val adding by viewModel.adding.collectAsStateWithLifecycle()
@@ -161,6 +164,10 @@ fun ReadingListScreen(
                     onShareText = {
                         scope.launch {
                             val text = viewModel.exportText()
+                            if (text.isBlank()) {
+                                snackbar.showSnackbar("Every book on your list is finished.")
+                                return@launch
+                            }
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                                 .putExtra(Intent.EXTRA_SUBJECT, "Want to Read")
                                 .putExtra(Intent.EXTRA_TEXT, text)
@@ -239,11 +246,24 @@ fun ReadingListScreen(
             onDismissRequest = { selected = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            EntryDetails(
-                current,
-                onRead = { current.inLibrary?.let(onOpenBook); selected = null },
-                onRemove = { viewModel.remove(current.entity); selected = null },
-            )
+            var pairing by remember(entry.entity.id) { mutableStateOf(false) }
+            if (pairing) {
+                PairPicker(
+                    current,
+                    books = library,
+                    onPick = { viewModel.pair(current, it); pairing = false },
+                    onBack = { pairing = false },
+                )
+            } else {
+                EntryDetails(
+                    current,
+                    canPair = library.isNotEmpty(),
+                    onRead = { current.inLibrary?.let(onOpenBook); selected = null },
+                    onSetFinished = { viewModel.setFinished(current, it); selected = null },
+                    onPair = { pairing = true },
+                    onRemove = { viewModel.remove(current.entity); selected = null },
+                )
+            }
         }
     }
 }
@@ -315,11 +335,19 @@ private fun SavedList(
         Hint("Search for books you'd like to read by title, author or ISBN, and tap + to add them here.")
         return
     }
+    val (finished, toRead) = remember(entries) {
+        val (done, open) = entries.partition { it.finishedAt != null }
+        done.sortedByDescending { it.finishedAt } to open
+    }
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
         item(key = "header") {
             Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (entries.size == 1) "1 book" else "${entries.size} books",
+                    when (toRead.size) {
+                        0 -> "Nothing left to read"
+                        1 -> "1 book"
+                        else -> "${toRead.size} books"
+                    },
                     fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -327,43 +355,74 @@ private fun SavedList(
                 SortMenu(sort, ListSort.entries, { it.label }, onSort)
             }
         }
-        items(entries, key = { it.entity.id }) { entry ->
-            val e = entry.entity
-            Column(Modifier.animateItem()) {
+        items(toRead, key = { it.entity.id }, contentType = { "book" }) { entry ->
+            SavedRow(entry, onSelect, onOpenBook, Modifier.animateItem())
+        }
+        if (finished.isNotEmpty()) {
+            item(key = "finished") {
                 Row(
-                    Modifier.fillMaxWidth().clickable { onSelect(entry) }.padding(vertical = 10.dp),
+                    Modifier.animateItem().fillMaxWidth().padding(top = 28.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BookCover(e.coverPath, null, e.title, Modifier.width(56.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(e.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
-                        e.authors?.let {
-                            Text(it, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        facts(e.year, e.pages)?.let {
-                            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    entry.inLibrary?.let { book ->
-                        Spacer(Modifier.width(10.dp))
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Accent)
-                                .clickable { onOpenBook(book) }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                        ) { Text("Read", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-                    }
+                    Text("Finished", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(
+                        if (finished.size == 1) "1 book" else "${finished.size} books",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                HorizontalDivider(Modifier.padding(start = 70.dp), color = MaterialTheme.colorScheme.surfaceVariant)
+            }
+            items(finished, key = { it.entity.id }, contentType = { "book" }) { entry ->
+                SavedRow(entry, onSelect, onOpenBook, Modifier.animateItem())
             }
         }
     }
 }
 
 @Composable
-private fun EntryDetails(entry: ListEntry, onRead: () -> Unit, onRemove: () -> Unit) {
+private fun SavedRow(entry: ListEntry, onSelect: (ListEntry) -> Unit, onOpenBook: (BookEntity) -> Unit, modifier: Modifier) {
+    val e = entry.entity
+    val finishedAt = entry.finishedAt
+    Column(modifier) {
+        Row(
+            Modifier.fillMaxWidth().clickable { onSelect(entry) }.padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BookCover(e.coverPath, null, e.title, Modifier.width(56.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(e.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
+                e.authors?.let {
+                    Text(it, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                (finishedAt?.let(::finishedOn) ?: facts(e.year, e.pages))?.let {
+                    Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            entry.inLibrary?.takeIf { finishedAt == null }?.let { book ->
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Accent)
+                        .clickable { onOpenBook(book) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) { Text("Read", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+        HorizontalDivider(Modifier.padding(start = 70.dp), color = MaterialTheme.colorScheme.surfaceVariant)
+    }
+}
+
+@Composable
+private fun EntryDetails(
+    entry: ListEntry,
+    canPair: Boolean,
+    onRead: () -> Unit,
+    onSetFinished: (Boolean) -> Unit,
+    onPair: () -> Unit,
+    onRemove: () -> Unit,
+) {
     val e = entry.entity
     Column(
         Modifier
@@ -385,9 +444,17 @@ private fun EntryDetails(entry: ListEntry, onRead: () -> Unit, onRemove: () -> U
                 listOfNotNull(facts(e.year, e.pages), e.isbn?.let { "ISBN $it" }).forEach {
                     Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (entry.inLibrary != null) {
+                entry.finishedAt?.let {
                     Spacer(Modifier.height(8.dp))
-                    Text("In your library", fontSize = 13.sp, color = Accent, fontWeight = FontWeight.SemiBold)
+                    Text(finishedOn(it), fontSize = 13.sp, color = Accent, fontWeight = FontWeight.SemiBold)
+                }
+                entry.inLibrary?.let { book ->
+                    Spacer(Modifier.height(8.dp))
+                    // Names the book when it's called something else, so a wrong pairing is easy to spot.
+                    Text(
+                        if (book.title.equals(e.title, ignoreCase = true)) "In your library" else "In your library as “${book.title}”",
+                        fontSize = 13.sp, color = Accent, fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
@@ -414,22 +481,82 @@ private fun EntryDetails(entry: ListEntry, onRead: () -> Unit, onRemove: () -> U
                 coverPath = e.coverPath,
             )
         }
-        TextButton(onClick = onRemove, modifier = Modifier.padding(top = 8.dp)) {
+        val finished = entry.finishedAt != null
+        TextButton(onClick = { onSetFinished(!finished) }, modifier = Modifier.padding(top = 8.dp)) {
+            Text(if (finished) "Mark as Not Finished" else "Mark as Finished", color = Accent)
+        }
+        if (canPair) {
+            TextButton(onClick = onPair) {
+                Text(if (entry.inLibrary != null) "Change Paired Book" else "Pair with a Library Book", color = Accent)
+            }
+        }
+        TextButton(onClick = onRemove) {
             Text("Remove from Want to Read", color = MaterialTheme.colorScheme.error)
         }
     }
 }
 
-/** The Want to Read row on the library screen. */
+/** Chooses the library book an entry stands for, when the title and author didn't match by themselves. */
 @Composable
-fun WantToReadRow(entries: List<ListEntry>, onSeeAll: () -> Unit, onOpenBook: (BookEntity) -> Unit) {
+private fun PairPicker(entry: ListEntry, books: List<BookEntity>, onPick: (BookEntity?) -> Unit, onBack: () -> Unit) {
+    val candidates = remember(entry.entity, books) { ListMatching.candidates(entry.entity, books) }
+    val current = entry.inLibrary?.id
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 12.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to details") }
+            Text("Pair with a Library Book", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            "Choose the book in your library that is “${entry.entity.title}”.",
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+        )
+        LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
+            if (current != null) item(key = "none") {
+                Text(
+                    "Not in My Library",
+                    color = Accent,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.fillMaxWidth().clickable { onPick(null) }.padding(horizontal = 24.dp, vertical = 16.dp),
+                )
+            }
+            items(candidates, key = { it.id }) { book ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onPick(book) }.padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BookCover(book.coverPath, null, book.title, Modifier.width(44.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(book.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
+                        book.author?.let {
+                            Text(it, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (book.id == current) {
+                        Spacer(Modifier.width(10.dp))
+                        Icon(Icons.Filled.Check, contentDescription = "Paired", tint = Accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The Want to Read row on the library screen: the books still to read. */
+@Composable
+fun WantToReadRow(list: List<ListEntry>, onSeeAll: () -> Unit, onOpenBook: (BookEntity) -> Unit) {
+    val entries = remember(list) { list.filter { it.finishedAt == null } }
     Column {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onSeeAll).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Want to Read", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text(if (entries.isEmpty()) "Find Books ›" else "See All ›", color = Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (list.isEmpty()) "Find Books ›" else "See All ›", color = Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
         if (entries.isEmpty()) {
             Surface(

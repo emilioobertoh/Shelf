@@ -89,6 +89,10 @@ data class ReadingListEntity(
     /** Downloaded cover in app storage. */
     val coverPath: String?,
     val addedAt: Long,
+    /** When you marked it finished here. A paired library book has its own date; see [ListEntry.finishedAt]. */
+    val finishedAt: Long? = null,
+    /** The library book you paired it with, [ListMatching.NOT_IN_LIBRARY], or null to match by title and author. */
+    val pairedBookId: Long? = null,
 )
 
 data class DayTotal(
@@ -135,8 +139,9 @@ interface BookDao {
     @Query("UPDATE books SET finishedAt = :time WHERE id = :id AND finishedAt IS NULL")
     suspend fun setFinishedIfNot(id: Long, time: Long)
 
-    @Query("SELECT COUNT(*) FROM books WHERE finishedAt >= :from AND finishedAt < :until")
-    fun observeFinishedBetween(from: Long, until: Long): Flow<Int>
+    /** Every book, including those whose file is missing. */
+    @Query("SELECT * FROM books")
+    fun observeAll(): Flow<List<BookEntity>>
 }
 
 @Dao
@@ -189,15 +194,21 @@ interface ReadingListDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entry: ReadingListEntity): Long
 
+    @Query("UPDATE reading_list SET finishedAt = :time WHERE id = :id")
+    suspend fun setFinished(id: Long, time: Long?)
+
+    @Query("UPDATE reading_list SET pairedBookId = :bookId WHERE id = :id")
+    suspend fun setPairedBook(id: Long, bookId: Long?)
+
     @Query("DELETE FROM reading_list WHERE id = :id")
     suspend fun delete(id: Long)
 }
 
 @Database(
     entities = [BookEntity::class, ReadingSessionEntity::class, HighlightEntity::class, ReadingListEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 abstract class ShelfDatabase : RoomDatabase() {
     abstract fun books(): BookDao

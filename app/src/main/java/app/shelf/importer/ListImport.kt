@@ -24,6 +24,7 @@ import androidx.work.workDataOf
 import app.shelf.R
 import app.shelf.data.BookSearch
 import app.shelf.data.ImportItem
+import app.shelf.data.ListMatching
 import app.shelf.data.ParsedList
 import app.shelf.data.ReadingListEntity
 import app.shelf.data.ServiceUnavailable
@@ -251,7 +252,7 @@ class ListImportWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 ReadingListEntity(
                     key = item.key, title = item.title, authors = item.author, year = item.year,
                     pages = item.pages, isbn = item.isbn, description = item.description,
-                    coverPath = cover, addedAt = addedAt,
+                    coverPath = cover, addedAt = addedAt, finishedAt = item.finishedAt,
                 )
             )
             return outcome("added", id)
@@ -268,7 +269,10 @@ class ListImportWorker(context: Context, params: WorkerParameters) : CoroutineWo
         var removed = 0
         if (mode == ImportMode.REPLACE && stoppedAt == null) {
             val kept = outcomes.mapNotNull { o -> o.optLong("id", 0).takeIf { it > 0 } }.toSet()
-            dao.all().filter { it.id !in kept && it.addedAt < startedAt }.forEach { e ->
+            // Finished books stay: they're a record of what you've read, and shared text leaves them out.
+            ListMatching.match(dao.all(), app.shelf.db.books().all())
+                .filter { it.finishedAt == null }.map { it.entity }
+                .filter { it.id !in kept && it.addedAt < startedAt }.forEach { e ->
                 dao.delete(e.id)
                 e.coverPath?.let { File(it).delete() }
                 removed++

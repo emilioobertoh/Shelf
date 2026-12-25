@@ -11,12 +11,12 @@ A local-first EPUB reader for Android, modelled on Apple Books. Point it at a fo
   - Text size, line spacing, margins, justification and hyphenation (off by default, because Android's WebView misplaces a selection handle when it's on).
   - Brightness: the sun button sets the reader's own brightness, remembered between sessions, or follows the phone's.
 - **Highlights and notes:** select text to highlight it in one of five colours or add a note. The page stays still while you adjust the selection. Tap a highlight to change or delete it, and find them all, newest first, under Contents → Highlights.
-- **Want to Read:** search for books by title, author or ISBN and keep a list of what to read next, with covers and descriptions saved for offline use. English editions come first, then Spanish ones. Books you already have show as In Library.
+- **Want to Read:** search for books by title, author or ISBN and keep a list of what to read next, with covers and descriptions saved for offline use. English editions come first, then Spanish ones. Books you already have show as In Library, matched by title and author or paired by hand. Mark any of them as finished, whether or not you have the EPUB, and they move to a Finished group.
   - Import a list from a text file, a Shelf backup, a Google Keep note, or any app's Share button (one "Title — Author" per line). Choose to merge it into your list or replace it. Imports run in the background with a progress notification, so you can keep reading, and list any books Open Library and Google Books couldn't find.
-  - Export as text through the share sheet (to paste into Keep or anywhere) or as a JSON backup file.
+  - Export as text through the share sheet (to paste into Keep or anywhere) or as a JSON backup file. Shared text has only the books still to read; a backup keeps the finished ones too.
 - **Recommend a book:** from a book's details, in the library or Want to Read. Shelf shares the cover with "Emilio recommends *Dune* by Frank Herbert" and a link. On a phone with Shelf the link opens a card with **Add to Want to Read**; without Shelf it opens a web page with the book. The book's details travel in the link itself, after the `#`, so they never reach a server.
 - **Welcome and What's New:** a welcome with the main features on the first open after installing, and the release notes, newest first, on the first open after each update. Each shows once; What's New is also in the ⋮ menu.
-- **Reading goals:** a daily minutes goal with a progress ring, the last 7 days, streaks, and a yearly books goal. Reading time is only counted while you're actually turning pages.
+- **Reading goals:** a daily minutes goal with a progress ring, the last 7 days, streaks, and a yearly books goal, which also counts books finished from Want to Read. Reading time is only counted while you're actually turning pages.
 - **Morning reminder:** a daily notification with your goal and current book; tap it to open the book where you left off.
 - **Share a quote:** select up to 400 characters and turn them into an Instagram Story image, coloured from the book's cover.
 

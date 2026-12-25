@@ -15,6 +15,8 @@ data class ImportItem(
     val pages: Int? = null,
     val description: String? = null,
     val addedAt: Long? = null,
+    /** Set for a finished book in a Shelf backup. */
+    val finishedAt: Long? = null,
 ) {
     fun label() = when {
         title.isBlank() -> "ISBN $isbn"
@@ -31,6 +33,7 @@ data class ImportItem(
         pages?.let { put("pages", it) }
         description?.let { put("description", it) }
         addedAt?.let { put("addedAt", it) }
+        finishedAt?.let { put("finishedAt", it) }
     }
 
     companion object {
@@ -43,6 +46,7 @@ data class ImportItem(
             pages = o.optInt("pages", 0).takeIf { it > 0 },
             description = o.optString("description").ifBlank { null },
             addedAt = o.optLong("addedAt", 0).takeIf { it > 0 },
+            finishedAt = o.optLong("finishedAt", 0).takeIf { it > 0 },
         )
     }
 }
@@ -83,6 +87,7 @@ object ListTransfer {
                     put("key", e.key)
                     e.description?.let { put("description", it) }
                     put("addedAt", Instant.ofEpochMilli(e.addedAt).toString())
+                    e.finishedAt?.let { put("finishedAt", Instant.ofEpochMilli(it).toString()) }
                 })
             }
         })
@@ -107,6 +112,8 @@ object ListTransfer {
             val books = o.getJSONArray("books")
             val items = (0 until books.length()).map { i ->
                 val b = books.getJSONObject(i)
+                fun time(name: String) = b.optString(name).takeIf { it.isNotBlank() }
+                    ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
                 ImportItem(
                     title = b.getString("title"),
                     author = b.optString("authors").ifBlank { null },
@@ -115,8 +122,8 @@ object ListTransfer {
                     year = b.optInt("year", 0).takeIf { it > 0 },
                     pages = b.optInt("pages", 0).takeIf { it > 0 },
                     description = b.optString("description").ifBlank { null },
-                    addedAt = b.optString("addedAt").takeIf { it.isNotBlank() }
-                        ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() },
+                    addedAt = time("addedAt"),
+                    finishedAt = time("finishedAt"),
                 )
             }
             return ParsedList(items, 0, "Shelf backup")

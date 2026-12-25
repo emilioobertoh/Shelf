@@ -9,6 +9,8 @@ import androidx.work.WorkManager
 import app.shelf.data.Alphabetical
 import app.shelf.data.BookEntity
 import app.shelf.data.BookResult
+import app.shelf.data.ListEntry
+import app.shelf.data.ListMatching
 import app.shelf.data.ListSort
 import app.shelf.data.ListTransfer
 import app.shelf.data.ParsedList
@@ -38,9 +40,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** A reading list entry, with the library book it matches once you have the EPUB. */
-data class ListEntry(val entity: ReadingListEntity, val inLibrary: BookEntity?)
-
 /** A recommendation link that was opened, while it's looked up and until it's added or dismissed. */
 data class IncomingRecommendation(
     val rec: Recommendation,
@@ -67,17 +66,13 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = shelf.db.readingList()
 
     val entries: StateFlow<List<ListEntry>> =
-        combine(dao.observe(), shelf.db.books().observeLibrary(), shelf.settings.listSort) { list, books, sort ->
-            val byTitle = books.groupBy { normalizeTitle(it.title) }
+        combine(dao.observe(), shelf.db.books().observeAll(), shelf.settings.listSort) { list, books, sort ->
             val sorted = when (sort) {
                 ListSort.NEWEST -> list // the query is newest first
                 ListSort.OLDEST -> list.sortedBy { it.addedAt }
                 ListSort.TITLE -> list.sortedWith(Alphabetical.byTitle { it.title })
             }
-            sorted.map { entry ->
-                val match = byTitle[normalizeTitle(entry.title)]?.firstOrNull { sameAuthor(entry.authors, it.author) }
-                ListEntry(entry, match)
-            }
+            ListMatching.match(sorted, books)
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val sort: StateFlow<ListSort> =
@@ -176,14 +171,18 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
         _report.value = null
     }
 
-    /** "Title — Author" lines, for the share sheet (a Keep note, a message…). */
-    suspend fun exportText(): String = withContext(Dispatchers.IO) { ListTransfer.exportText(dao.all()) }
+    private suspend fun loadEntries() = ListMatching.match(dao.all(), shelf.db.books().all())
+
+    /** "Title — Author" lines of the books still to read, for the share sheet (a Keep note, a message…). */
+    suspend fun exportText(): String = withContext(Dispatchers.IO) {
+        ListTransfer.exportText(loadEntries().filter { it.finishedAt == null }.map { it.entity })
+    }
 
     fun exportBackup(uri: Uri) {
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    val json = ListTransfer.exportJson(dao.all())
+                    val json = ListTransfer.exportJson(loadEntries().map { it.entity.copy(finishedAt = it.finishedAt) })
                     getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.encodeToByteArray()) }
                 }.isSuccess
             }
@@ -301,6 +300,32 @@ class ReadingListViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _adding.update { it - result.key }
             }
+        }
+    }
+
+    /** Marks a book finished or not, here and on the library book it's paired with. */
+    fun setFinished(entry: ListEntry, finished: Boolean) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            dao.setFinished(entry.entity.id, if (finished) now else null)
+            entry.book?.let { book ->
+                if (finished) shelf.db.books().setFinished(book.id, now)
+                else ListMatching.copies(book, shelf.db.books().all()).forEach { shelf.db.books().setFinished(it.id, null) }
+            }
+            _message.value = if (finished) "Moved to Finished" else "Moved back to your list"
+        }
+    }
+
+    /** Pairs an entry with a library book, or with none. */
+    fun pair(entry: ListEntry, book: BookEntity?) {
+        viewModelScope.launch {
+            val paired = when {
+                book != null -> book.id
+                // Nothing to overrule: keep matching by itself, in case the EPUB turns up later.
+                ListMatching.automatic(entry.entity, shelf.db.books().all()) == null -> null
+                else -> ListMatching.NOT_IN_LIBRARY
+            }
+            dao.setPairedBook(entry.entity.id, paired)
         }
     }
 
